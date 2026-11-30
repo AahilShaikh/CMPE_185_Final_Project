@@ -181,10 +181,8 @@ def main() -> None:
         "Waypoint tolerance is too large for the narrowest nominal route clearance",
     )
 
-    documentation = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in [PROJECT_ROOT / "README.md", PROJECT_ROOT / "docs" / "assignment_spec.md"]
-    )
+    documentation_paths = [PROJECT_ROOT / "README.md", *sorted((PROJECT_ROOT / "docs").glob("*.md"))]
+    documentation = "\n".join(path.read_text(encoding="utf-8") for path in documentation_paths)
     require("project y = -Webots z" not in documentation, "Student documentation retains obsolete axes")
 
     require(world.count("{") == world.count("}"), "World braces are unbalanced")
