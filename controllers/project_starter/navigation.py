@@ -9,7 +9,7 @@ avoidance and replanning method taught later in the course.
 
 from __future__ import annotations
 
-from math import atan2, cos, hypot, inf
+from math import atan2, cos, hypot, inf, sin
 
 from odometry import Pose2D, wrap_angle
 
@@ -240,6 +240,53 @@ class SafetyLayer:
         # enters ``blocked`` instead of pretending that repeated local turns
         # have solved a global path obstruction.
         return linear_speed, angular_speed, minimum_front
+
+
+def potential_field_force(
+    pose: Pose2D,
+    target: tuple[float, float],
+    scan_points_robot: list[tuple[float, float]],
+    k_att: float,
+    min_att: float,
+    max_att: float,
+    k_rep: float,
+    influence_distance: float,
+    robot_radius: float,
+) -> tuple[float, float]:
+    """Calculate the total potential-field force (attraction + repulsion) in the world frame.
+    Returns an arrow pointing in the direction of the total force."""
+
+    # Calculate attraction, clamped between min and max attraction values. 
+    att_x = target[0] - pose.x
+    att_y = target[1] - pose.y
+    distance = hypot(att_x, att_y)
+    if distance > 1e-9:
+        magnitude = min(max_att, max(min_att, k_att * distance))
+        att_x *= magnitude / distance
+        att_y *= magnitude / distance
+
+    # Calculate repulsion per LiDAR point within the influence distance.
+    rep_x = rep_y = 0.0
+    count = 0
+    for x_forward, y_left in scan_points_robot:
+        r = hypot(x_forward, y_left)
+        d = max(r - robot_radius, 0.01)
+        if d > influence_distance:
+            continue
+        magnitude = k_rep * (1.0 / d - 1.0 / influence_distance) / (d * d)
+        rep_x -= magnitude * x_forward / r
+        rep_y -= magnitude * y_left / r
+        count += 1
+    if count:
+        # average so each point has equal weighting
+        rep_x /= count
+        rep_y /= count
+
+    # The scan is in the robot frame: rotate the repulsion into the world frame.
+    c, s = cos(pose.theta), sin(pose.theta)
+    world_rep_x = c * rep_x - s * rep_y
+    world_rep_y = s * rep_x + c * rep_y
+    return att_x + world_rep_x, att_y + world_rep_y
 
 
 def unicycle_to_wheels(

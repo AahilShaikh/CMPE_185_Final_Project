@@ -14,14 +14,24 @@ from controller import Robot
 
 from coordinate_frames import lidar_point_to_robot_xy
 from localization import StudentLocalizer
-from navigation import SafetyLayer, WaypointFollower, unicycle_to_wheels
+from navigation import SafetyLayer, WaypointFollower, potential_field_force, unicycle_to_wheels
 from occupancy_grid import OccupancyGrid
 from odometry import DifferentialDriveOdometry
 from visualization import DisplayVisualizer
-from planning import astar, simplify_world_path
+from planning import astar, nearest_free_cell, refine_grid, simplify_world_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PLANNING_GRID_INTERPOLATION_FACTOR = 2
+INFLATION_M = 0.15
+WALL_MARGIN_M = 0.15 # lidar points within this margin are assumed to belong to the wall
+MARK_RANGE_M = 1.5 # only mark obstacles seen within this range
+K_ATT, MIN_ATT, MAX_ATT = 1.0, 0.5, 1.0
+K_REP, INFLUENCE_M = 0.005, 0.10
+LOOKAHEAD_M = 0.30 # temporary target this far ahead in the field direction for local control
+STOP_DISTANCE_M = 0.08 # anything closer than this ahead: rotate only
+STUCK_TIME_S = 8.0 # no progress for this long -> replan (a U-turn takes ~6 s)
+PROGRESS_M = 0.05 # "progress" = 5 cm closer to the waypoint
 
 
 def load_json(path: Path) -> dict:
@@ -37,10 +47,36 @@ def lidar_points_in_robot_frame(lidar) -> list[tuple[float, float]]:
             converted.append(planar_point)
     return converted
 
+def build_planning_grid(static_fine, inflated_wall_map, pose, scan_points):
+    """Build a grid from the static map and LiDAR scan points for path planning.
+    Adds lidar points that are not on the static map, then inflates the grid. 
+    Points within the inflated wall map are ignored.
+    """
+    copy = static_fine.inflated(0.0)  
+    c, s = math.cos(pose.theta), math.sin(pose.theta)
+    for x_forward, y_left in scan_points:
+        #discard far lidar points
+        if math.hypot(x_forward, y_left) > MARK_RANGE_M:
+            continue
+        #convert from robot frame to world frame
+        x = pose.x + c * x_forward - s * y_left
+        y = pose.y + s * x_forward + c * y_left
+
+        # if the point is on or next to a mapped wall, skip it
+        if inflated_wall_map.world_occupied(x, y):
+            continue 
+        row, col = copy.world_to_cell(x, y)
+        if copy.in_bounds(row, col):
+            copy.cells[row][col] = copy.occupied_value
+    return copy.inflated(INFLATION_M)
+
 def plan_route(pose, goal, planning_grid):
-    pose_cell = planning_grid.world_to_cell(pose.x, pose.y)
+    start_cell = nearest_free_cell(planning_grid, planning_grid.world_to_cell(pose.x, pose.y))
+    if start_cell is None:
+        return []
+    
     goal_cell = planning_grid.world_to_cell(*goal)
-    waypoints = astar(planning_grid, pose_cell, goal_cell)
+    waypoints = astar(planning_grid, start_cell, goal_cell)
     if not waypoints:
         return []
     
@@ -55,7 +91,9 @@ def main() -> None:
     config = load_json(PROJECT_ROOT / "config" / "project_config.json")
     waypoints_data = load_json(PROJECT_ROOT / "maps" / "waypoints.json")
     grid = OccupancyGrid.from_files(PROJECT_ROOT / "maps" / "building_map.yaml")
-    planning_grid = grid.inflated(0.15)
+    static_fine = refine_grid(grid, PLANNING_GRID_INTERPOLATION_FACTOR) # for better accuracy when planning
+    inflated_wall_map = static_fine.inflated(WALL_MARGIN_M)
+    planning_grid = static_fine.inflated(INFLATION_M) # override with dynamic obstacles later
 
     robot = Robot()
     time_step = int(robot.getBasicTimeStep())
@@ -130,6 +168,9 @@ def main() -> None:
     mission_goal_index = 0
     mission_complete = False
     step_count = 0
+    best_distance = float("inf")
+    last_progress_time = 0.0
+    avoid_state = "clear"
 
     print("CMPE 185 autonomous indoor delivery starter, release 4.0.0")
     print("Baseline: calibrated encoder odometry + speed-shaped waypoint following")
@@ -166,11 +207,36 @@ def main() -> None:
                 active_waypoint = 0
                 if mission_goal_index < len(goals):
                     next_goal = goals[mission_goal_index]
+                    planning_grid = build_planning_grid(static_fine, inflated_wall_map, estimate, scan_points)
                     route = plan_route(estimate, tuple(next_goal["position"]), planning_grid)
                     safety.reset_for_waypoint()
+
                     if not route:
                         print(f"No path to {next_goal['name']}")
-            
+
+            # Detect if stuck
+            now = robot.getTime()
+            # New waypoint so reset the record
+            if active_waypoint != previous_active_waypoint:
+                best_distance = float("inf")
+                last_progress_time = now
+            if route and active_waypoint < len(route):
+                distance = follower.distance_to(estimate, route[active_waypoint])
+                if distance < best_distance - PROGRESS_M:
+                    best_distance = distance
+                    last_progress_time = now
+                # progress hasn't been made in a long time
+                elif now - last_progress_time > STUCK_TIME_S:
+                    goal = goals[mission_goal_index]
+                    print(f"Stuck at t={now:.1f}s: replanning to {goal['name']}")
+                    planning_grid = build_planning_grid(static_fine, inflated_wall_map, estimate, scan_points)
+                    new_route = plan_route(estimate, tuple(goal["position"]), planning_grid)
+                    if new_route:
+                        route = new_route
+                        active_waypoint = 0
+                    best_distance = float("inf")
+                    last_progress_time = now
+
         elif mission_goal_index < len(goals):
             current_goal = tuple(goals[mission_goal_index]["position"])
             if follower.distance_to(estimate, current_goal) <= config["evaluation"]["position_goal_tolerance_m"]:
@@ -182,17 +248,58 @@ def main() -> None:
             minimum_front = min((math.hypot(x, y) for x, y in scan_points), default=float("inf"))
             mission_complete = not use_astar or mission_goal_index >= len(goals)
             controller_state = "complete" if mission_complete else "no_path"
-            safety.state = "inactive"
+            avoid_state  = "inactive"
             safety.turn_direction = 0.0
             follower.last_distance = 0.0
             follower.last_heading_error = 0.0
         else:
-            linear_speed, angular_speed = follower.command(estimate, route[active_waypoint])
-            linear_speed, angular_speed, minimum_front = safety.filter_command(
-                linear_speed,
-                angular_speed,
-                scan_points,
-            )
+            waypoint = route[active_waypoint]
+            if use_astar:
+                c, s = math.cos(estimate.theta), math.sin(estimate.theta)
+                unmapped_points = [
+                    (x_forward, y_left) for x_forward, y_left in scan_points
+                    if not inflated_wall_map.world_occupied(
+                        estimate.x + c * x_forward - s * y_left,
+                        estimate.y + s * x_forward + c * y_left,
+                    )
+                ]
+                force_x, force_y = potential_field_force(
+                    estimate, waypoint, unmapped_points,
+                    K_ATT, MIN_ATT, MAX_ATT, K_REP, INFLUENCE_M,
+                    robot_config["body_radius_m"],
+                )
+
+                # new waypoint is lookahead amount in the direction of the potential field force
+                norm = math.hypot(force_x, force_y)
+                # only update the waypoint if the force is non-zero
+                if norm > 1e-6:
+                    waypoint = (
+                        estimate.x + LOOKAHEAD_M * force_x / norm,
+                        estimate.y + LOOKAHEAD_M * force_y / norm,
+                    )
+                linear_speed, angular_speed = follower.command(estimate, waypoint)
+
+                front = [
+                    math.hypot(x, y) for x, y in scan_points
+                    if x > 0.0 and abs(math.atan2(y, x)) < 0.55
+                ]
+                minimum_front = min(front, default=float("inf"))
+                if minimum_front < STOP_DISTANCE_M:
+                    linear_speed = 0.0
+                    avoid_state = "stopped"
+                elif norm < 0.2:
+                    avoid_state = "trapped"
+                else:
+                    avoid_state = "clear"
+
+            else: 
+                linear_speed, angular_speed = follower.command(estimate, waypoint)
+                linear_speed, angular_speed, minimum_front = safety.filter_command(
+                    linear_speed,
+                    angular_speed,
+                    scan_points,
+                )
+                avoid_state = safety.state
             controller_state = follower.state
 
         left_speed, right_speed = unicycle_to_wheels(
@@ -214,7 +321,7 @@ def main() -> None:
                 min(active_waypoint, max(0, len(route) - 1)),
                 config["localization"]["mode"],
                 controller_state,
-                safety.state,
+                avoid_state,
             )
 
         if step_count % controller_config["telemetry_period_steps"] == 0:
@@ -234,7 +341,7 @@ def main() -> None:
                 "right_encoder_rad": right_encoder_value,
                 "lidar_point_count": len(scan_points),
                 "controller_state": controller_state,
-                "safety_state": safety.state,
+                "safety_state": avoid_state,
                 "escape_turn_direction": safety.turn_direction,
                 "distance_to_waypoint": follower.last_distance,
                 "heading_error_to_waypoint": follower.last_heading_error,

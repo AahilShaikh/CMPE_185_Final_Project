@@ -83,3 +83,45 @@ def simplify_world_path(path: list[tuple[float, float]], minimum_spacing: float 
         simplified.append(path[-1])
     return simplified
 
+def refine_grid(occupancy_grid, factor: int):
+    """Interpolates the grid by splitting each cell into factor x factor smaller cells."""
+    cells = []
+    for row in occupancy_grid.cells:
+        new_row = []
+        for value in row:
+            # double columns
+            for _ in range(factor):
+                new_row.append(value)
+
+        # double rows
+        for _ in range(factor):
+            cells.append(new_row)
+    return type(occupancy_grid)(
+        cells,
+        occupancy_grid.resolution / factor,
+        occupancy_grid.origin_x,
+        occupancy_grid.origin_y,
+        occupancy_grid.occupied_value,
+    )
+
+
+def nearest_free_cell(occupancy_grid, cell: tuple[int, int], max_steps: int = 10):
+    """Breadth-first search outward from `cell` for the closest free cell, or None."""
+    # Used for A* planning to find the nearest free cell when the current starting cell is occupied.
+    if not occupancy_grid.occupied(*cell):
+        return cell
+    frontier = [cell]
+    seen = {cell}
+    for _ in range(max_steps):
+        next_frontier = []
+        for row, col in frontier:
+            for d_row, d_col in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                neighbor = (row + d_row, col + d_col)
+                if neighbor in seen or not occupancy_grid.in_bounds(*neighbor):
+                    continue
+                if not occupancy_grid.occupied(*neighbor):
+                    return neighbor
+                seen.add(neighbor)
+                next_frontier.append(neighbor)
+        frontier = next_frontier
+    return None
