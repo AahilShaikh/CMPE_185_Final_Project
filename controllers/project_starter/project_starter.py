@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-
 from controller import Robot
 
 from coordinate_frames import lidar_point_to_robot_xy
@@ -19,6 +18,7 @@ from navigation import SafetyLayer, WaypointFollower, unicycle_to_wheels
 from occupancy_grid import OccupancyGrid
 from odometry import DifferentialDriveOdometry
 from visualization import DisplayVisualizer
+from planning import astar, simplify_world_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,11 +37,25 @@ def lidar_points_in_robot_frame(lidar) -> list[tuple[float, float]]:
             converted.append(planar_point)
     return converted
 
+def plan_route(pose, goal, planning_grid):
+    pose_cell = planning_grid.world_to_cell(pose.x, pose.y)
+    goal_cell = planning_grid.world_to_cell(*goal)
+    waypoints = astar(planning_grid, pose_cell, goal_cell)
+    if not waypoints:
+        return []
+    
+    world_waypoints = [planning_grid.cell_to_world(*cell) for cell in waypoints]
+    world_waypoints = simplify_world_path(world_waypoints)[1:]
+    if not world_waypoints: 
+        return [tuple(goal)]
+    world_waypoints[-1] = tuple(goal)
+    return world_waypoints
 
 def main() -> None:
     config = load_json(PROJECT_ROOT / "config" / "project_config.json")
     waypoints_data = load_json(PROJECT_ROOT / "maps" / "waypoints.json")
     grid = OccupancyGrid.from_files(PROJECT_ROOT / "maps" / "building_map.yaml")
+    planning_grid = grid.inflated(0.15)
 
     robot = Robot()
     time_step = int(robot.getBasicTimeStep())
@@ -102,9 +116,16 @@ def main() -> None:
     )
     visualizer = DisplayVisualizer(display, grid)
 
-    route = [tuple(point) for point in waypoints_data["baseline_waypoints"]]
     goals = list(waypoints_data["delivery_goals"])
     goals.append({"name": "HOME", "position": waypoints_data["home"]["position"]})
+    use_astar = controller_config.get("planning_mode") == "astar"
+    if use_astar:
+        route = plan_route(odometry.pose, tuple(goals[0]["position"]), planning_grid)
+        if not route:
+            print(f"No path to {goals[0]['name']}")
+    else:
+        route = [tuple(point) for point in waypoints_data["baseline_waypoints"]]
+
     active_waypoint = 0
     mission_goal_index = 0
     mission_complete = False
@@ -137,7 +158,20 @@ def main() -> None:
         if active_waypoint != previous_active_waypoint:
             safety.reset_for_waypoint()
 
-        if mission_goal_index < len(goals):
+        if use_astar:
+            if route and active_waypoint >= len(route):
+                print(f"Reached {goals[mission_goal_index]['name']}")
+                mission_goal_index += 1
+                route = []
+                active_waypoint = 0
+                if mission_goal_index < len(goals):
+                    next_goal = goals[mission_goal_index]
+                    route = plan_route(estimate, tuple(next_goal["position"]), planning_grid)
+                    safety.reset_for_waypoint()
+                    if not route:
+                        print(f"No path to {next_goal['name']}")
+            
+        elif mission_goal_index < len(goals):
             current_goal = tuple(goals[mission_goal_index]["position"])
             if follower.distance_to(estimate, current_goal) <= config["evaluation"]["position_goal_tolerance_m"]:
                 mission_goal_index += 1
@@ -146,8 +180,8 @@ def main() -> None:
             linear_speed = 0.0
             angular_speed = 0.0
             minimum_front = min((math.hypot(x, y) for x, y in scan_points), default=float("inf"))
-            mission_complete = True
-            controller_state = "complete"
+            mission_complete = not use_astar or mission_goal_index >= len(goals)
+            controller_state = "complete" if mission_complete else "no_path"
             safety.state = "inactive"
             safety.turn_direction = 0.0
             follower.last_distance = 0.0
