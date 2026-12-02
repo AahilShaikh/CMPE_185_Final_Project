@@ -8,7 +8,7 @@ from random import Random
 from odometry import Pose2D, wrap_angle
 
 import heapq
-from math import atan2, cos, exp, log, sin, sqrt
+from math import atan2, cos, exp, hypot, log, pi, sin, sqrt
 
 @dataclass
 class Particle:
@@ -49,6 +49,14 @@ class StudentLocalizer:
     CLUSTER_BIN_M = 0.25       # bin size used to find the densest clump
     CLUSTER_RADIUS_M = 0.50    # average only particles this close to that clump
 
+    ALPHA_SLOW = 0.02          # slow average of match quality (long memory)
+    ALPHA_FAST = 0.30          # fast average of match quality (short memory)
+    RECOVERY_RATIO = 0.75      # inject only if fast/slow falls below this
+    MAX_RANDOM_FRACTION = 0.5  # never replace more than half the cloud with random particles
+    CLEARANCE_M = 0.09         # random particles stay at least this far from walls
+    JUMP_DISTANCE_M = 0.25     # estimate moved this far in ONE step -> a pose jump
+    JUMP_HEADING_RAD = 0.50    # estimate turned this much more than the wheels did
+    
     def __init__(self, initial_pose: tuple[float, float, float], 
                  particle_count: int = 300, initial_position_std: float = 0.45, 
                  initial_heading_std: float = 0.5, use_lidar_correction: bool = True) -> None:
@@ -68,12 +76,21 @@ class StudentLocalizer:
         self._turned_since_measure = 0.0
         self.n_eff = float(particle_count)
         self.w_avg = 0.0
-        self.measurment_updates = 0
+        self.measurement_updates = 0
 
         self.use_lidar_correction = use_lidar_correction
         self.resample_count = 0
         self.spread = float("inf")
         self.cluster_fraction = 0.0
+
+        self.free_cells = []
+        self.w_slow = None
+        self.w_fast = None
+        self.p_random = 0.0
+        self.injection_count = 0
+        self.jump_count = 0
+        self.pose_jumped = False
+        self._last_estimate = None
 
     def initialize(self, occupancy_grid) -> None:
         """Initialize particles over a region or the free space.
@@ -132,6 +149,7 @@ class StudentLocalizer:
             self._measure(scan_points_robot)
 
         estimate = self._estimate()
+        self._check_for_pose_jump(estimate, rotation)
         if self.use_lidar_correction:
             return estimate
         return Pose2D(odometry_pose.x, odometry_pose.y, odometry_pose.theta)
@@ -170,6 +188,11 @@ class StudentLocalizer:
             [log(self.Z_HIT * exp(-0.5 * (d/self.SIGMA_HIT) ** 2) + self.Z_RAND) 
             for d in row] 
             for row in dist]
+
+        self.free_cells = [
+            (r, c) for r in range(height) for c in range(width)
+            if grid.cells[r][c] < grid.occupied_value and dist[r][c] >= self.CLEARANCE_M
+        ]
 
     def _predict(self, distance: float, rotation: float) -> None:
         moving = distance != 0.0 or rotation != 0.0
@@ -226,11 +249,12 @@ class StudentLocalizer:
         for p, w in zip(self.particles, new_weights):
             p.weight = w/total
         self.n_eff = 1.0 / sum(p.weight ** 2 for p in self.particles)
-        self.measurment_updates += 1
-        if self.n_eff < self.RESAMPLE_FRACTION * len(self.particles):
-            self._resample()
+        self.measurement_updates += 1
+        self._update_recovery_statistics()
+        if self.n_eff < self.RESAMPLE_FRACTION * len(self.particles) or self.p_random > 0.0:
+            self._resample(self.p_random)
 
-    def _resample(self):
+    def _resample(self, random_fraction = 0.0):
         particles = self.particles
         n = len(particles)
         step = 1.0/n
@@ -238,7 +262,12 @@ class StudentLocalizer:
         cumulative = particles[0].weight
         index = 0
         fresh = []
+        if random_fraction > 0.0:
+            self.injection_count += 1
         for m in range(n):
+            if random_fraction > 0.0 and self.random.random() < random_fraction:
+                fresh.append(self._random_particle())      # a fresh guess anywhere on the map
+                continue
             target = pointer + m * step
             while target > cumulative and index < n - 1:
                 index += 1
@@ -292,6 +321,38 @@ class StudentLocalizer:
         self.spread = sqrt(variance)
         self.cluster_fraction = total / sum(p.weight for p in particles)
         return Pose2D(x, y, theta)
+
+    def _random_particle(self):
+        """A particle at a uniformly random free spot with a random heading."""
+        row, col = self.random.choice(self.free_cells)
+        cx, cy = self.grid.cell_to_world(row, col)
+        half = 0.5 * self.grid.resolution
+        return Particle(cx + self.random.uniform(-half, half),
+                        cy + self.random.uniform(-half, half),
+                        self.random.uniform(-pi, pi),
+                        1.0 / self.particle_count)
+
+    def _update_recovery_statistics(self):
+        if self.w_slow is None or self.w_fast is None:
+            self.w_slow = self.w_fast = self.w_avg
+        self.w_slow += self.ALPHA_SLOW * (self.w_avg - self.w_slow)
+        self.w_fast += self.ALPHA_FAST * (self.w_avg - self.w_fast)
+        ratio = self.w_fast / self.w_slow if self.w_slow > 0.0 else 1.0
+        if ratio >= self.RECOVERY_RATIO:
+            self.p_random = 0.0        # ordinary dips (e.g. the blocker) are ignored
+        else:
+            self.p_random = min(self.MAX_RANDOM_FRACTION, 1.0 - ratio)
+
+    def _check_for_pose_jump(self, estimate, rotation):
+        self.pose_jumped = False
+        last = self._last_estimate
+        if last is not None:
+            moved = hypot(estimate.x - last.x, estimate.y - last.y)
+            heading_surprise = abs(wrap_angle(estimate.theta - last.theta - rotation))
+            if moved > self.JUMP_DISTANCE_M or heading_surprise > self.JUMP_HEADING_RAD:
+                self.jump_count += 1
+                self.pose_jumped = True
+        self._last_estimate = estimate
 
     @property
     def converged(self):

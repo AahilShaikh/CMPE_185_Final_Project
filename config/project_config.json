@@ -35,7 +35,7 @@
     "planning_mode": "astar"
   },
   "localization": {
-    "mode": "odometry_baseline",
+    "mode": "mcl",
     "particle_count_recommendation": 300,
     "initial_position_std_m": 0.45,
     "initial_heading_std_rad": 0.50

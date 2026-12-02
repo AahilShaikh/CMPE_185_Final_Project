@@ -33,6 +33,7 @@ class DisplayVisualizer:
         mode: str,
         controller_state: str,
         safety_state: str,
+        particles=None,
     ) -> None:
         self.display.setColor(0xF8FAFC)
         self.display.fillRectangle(0, 0, self.width, self.height)
@@ -72,6 +73,18 @@ class DisplayVisualizer:
             if 0 <= px < self.width and 0 <= py < self.height:
                 self.display.fillOval(px - 1, py - 1, 2, 2)
 
+        # Draw the MCL particle cloud in purple. Each dot is one particle's
+        # (x, y) hypothesis; the estimated robot pose is drawn on top in red.
+        # Keep particles small so dense clouds remain readable.
+        particle_count = 0
+        if particles:
+            self.display.setColor(0xA855F7)
+            for particle in particles:
+                px_particle, py_particle = self.world_to_pixel(particle.x, particle.y)
+                if 0 <= px_particle < self.width and 0 <= py_particle < self.height:
+                    self.display.fillOval(px_particle - 1, py_particle - 1, 3, 3)
+                    particle_count += 1
+
         px, py = self.world_to_pixel(pose.x, pose.y)
         self.display.setColor(0xDC2626)
         self.display.fillOval(px - 5, py - 5, 10, 10)
@@ -85,3 +98,4 @@ class DisplayVisualizer:
         self.display.drawText(f"waypoint: {active_waypoint + 1}/{len(path)}", 8, 26)
         self.display.drawText(f"control: {controller_state}", 8, 44)
         self.display.drawText(f"safety: {safety_state}", 8, 62)
+        self.display.drawText(f"particles: {particle_count}", 8, 80)

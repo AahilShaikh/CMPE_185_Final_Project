@@ -127,9 +127,13 @@ def main() -> None:
         robot_config["effective_track_width_m"],
         initial_pose,
     )
+    loc_cfg = config["localization"]
     localizer = StudentLocalizer(
         initial_pose,
-        config["localization"]["particle_count_recommendation"],
+        loc_cfg["particle_count_recommendation"],
+        initial_position_std=loc_cfg["initial_position_std_m"],
+        initial_heading_std=loc_cfg["initial_heading_std_rad"],
+        use_lidar_correction=(loc_cfg["mode"] != "odometry_baseline"),
     )
     localizer.initialize(grid)
     follower = WaypointFollower(
@@ -322,6 +326,7 @@ def main() -> None:
                 config["localization"]["mode"],
                 controller_state,
                 avoid_state,
+                particles=localizer.particles,
             )
 
         if step_count % controller_config["telemetry_period_steps"] == 0:
