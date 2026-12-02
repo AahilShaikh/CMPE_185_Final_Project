@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from random import Random
 
-from odometry import Pose2D
+from odometry import Pose2D, wrap_angle
 
+import heapq
+from math import atan2, cos, exp, log, sin, sqrt
 
 @dataclass
 class Particle:
@@ -24,11 +26,54 @@ class StudentLocalizer:
     particle-filter stages without rewriting the Webots device code.
     """
 
-    def __init__(self, initial_pose: tuple[float, float, float], particle_count: int = 300) -> None:
+    SIGMA_HIT = 0.1
+    Z_HIT = 0.85
+    Z_RAND = 0.15
+
+    TRANS_NOISE_PER_M = 0.10     # m of position noise per m travelled
+    TRANS_NOISE_PER_RAD = 0.02   # m of position noise per rad turned
+    ROT_NOISE_PER_RAD = 0.10     # rad of heading noise per rad turned
+    ROT_NOISE_PER_M = 0.10       # rad of heading noise per m travelled
+    NOISE_FLOOR_M = 0.0005       # tiny constant noise while moving
+    NOISE_FLOOR_RAD = 0.001
+
+    BEAM_COUNT = 36            # LiDAR beams used per update
+    TEMPER = 0.5               # <1 softens scores because beams are not independent
+    LIDAR_X_OFFSET = -0.0095   # m; the LiDAR sits 9.5 mm behind the robot origin
+    MEASURE_MIN_DIST = 0.02    # m moved before the next measurement update
+    MEASURE_MIN_ROT = 0.05     # rad turned before the next measurement update
+
+    RESAMPLE_FRACTION = 0.5    # resample when N_eff < fraction * N
+    JITTER_XY = 0.01           # m of spread added to each copied particle
+    JITTER_THETA = 0.01        # rad
+    CLUSTER_BIN_M = 0.25       # bin size used to find the densest clump
+    CLUSTER_RADIUS_M = 0.50    # average only particles this close to that clump
+
+    def __init__(self, initial_pose: tuple[float, float, float], 
+                 particle_count: int = 300, initial_position_std: float = 0.45, 
+                 initial_heading_std: float = 0.5, use_lidar_correction: bool = True) -> None:
         self.initial_pose = initial_pose
         self.particle_count = particle_count
         self.random = Random(185)
         self.particles: list[Particle] = []
+        self.initial_position_std = initial_position_std
+        self.initial_heading_std = initial_heading_std
+        
+        self.grid = None
+        self.distance_field: list[list[float]] = []
+        self.log_likelihood_field: list[list[float]] = []
+
+        self.floor_log_likelihood = log(self.Z_RAND)
+        self._moved_since_measure = 0.0
+        self._turned_since_measure = 0.0
+        self.n_eff = float(particle_count)
+        self.w_avg = 0.0
+        self.measurment_updates = 0
+
+        self.use_lidar_correction = use_lidar_correction
+        self.resample_count = 0
+        self.spread = float("inf")
+        self.cluster_fraction = 0.0
 
     def initialize(self, occupancy_grid) -> None:
         """Initialize particles over a region or the free space.
@@ -39,6 +84,20 @@ class StudentLocalizer:
         3. Give valid particles normalized weights.
         """
         self.particles = []
+
+        self.grid = occupancy_grid
+        self._build_distance_field(occupancy_grid)
+
+        x0, y0, theta0 = self.initial_pose
+        n = self.particle_count
+        self.particles = []
+        while len(self.particles) < n:
+            x = self.random.gauss(x0, self.initial_position_std)
+            y = self.random.gauss(y0, self.initial_position_std)
+            if occupancy_grid.world_occupied(x,y):
+                continue
+            theta = wrap_angle(self.random.gauss(theta0, self.initial_heading_std))
+            self.particles.append(Particle(x,y,theta,1.0/n))
 
     def update(
         self,
@@ -60,5 +119,180 @@ class StudentLocalizer:
         The pass-through below keeps the starter project runnable.
         """
         _ = delta_motion, scan_points_robot, occupancy_grid
+        distance, rotation = delta_motion
+        self._predict(distance, rotation)
+
+        self._moved_since_measure += abs(distance)
+        self._turned_since_measure += abs(rotation)
+
+        moved_enough = (self._moved_since_measure >= self.MEASURE_MIN_DIST or self._turned_since_measure >= self.MEASURE_MIN_ROT)
+        if moved_enough and scan_points_robot:
+            self._moved_since_measure = 0.0
+            self._turned_since_measure = 0.0
+            self._measure(scan_points_robot)
+
+        estimate = self._estimate()
+        if self.use_lidar_correction:
+            return estimate
         return Pose2D(odometry_pose.x, odometry_pose.y, odometry_pose.theta)
 
+    def _build_distance_field(self, grid):
+        height, width, res = grid.height, grid.width, grid.resolution
+
+        ## Initialize dist[row][col] as very high distance from walls then update wall cells to 0 distance
+        dist = [[1e9] * width for _ in range(height)]
+        queue = []
+        for row in range(height):
+            for col in range(width):
+                if grid.cells[row][col] >= grid.occupied_value:
+                    dist[row][col] = 0.0
+                    queue.append((0.0, row, col))
+        heapq.heapify(queue)
+
+        ## (row change, col change, step length in cells)
+        moves = [(-1, 0, 1.0), (1,0,1.0), (0,-1,1.0), (0,1,1.0),
+                 (-1,-1,sqrt(2)), (-1,1,sqrt(2)), (1,-1,sqrt(2)), (1,1,sqrt(2))]
+
+        while queue:
+            d, row, col = heapq.heappop(queue)
+            if d > dist[row][col]:
+                continue  # We need to keep the smallest entry so discard greater distances
+            for d_row, d_col, step in moves:
+                n_row, n_col = row + d_row, col + d_col
+                if not grid.in_bounds(n_row, n_col):
+                    continue
+                new_d = d + step * res # Calculate distance of the neighbouring cell
+                if new_d < dist[n_row][n_col]: # If the new distance is least distance seen then update it
+                    dist[n_row][n_col] = new_d
+                    heapq.heappush(queue, (new_d, n_row, n_col))  
+        self.distance_field = dist
+        self.log_likelihood_field = [
+            [log(self.Z_HIT * exp(-0.5 * (d/self.SIGMA_HIT) ** 2) + self.Z_RAND) 
+            for d in row] 
+            for row in dist]
+
+    def _predict(self, distance: float, rotation: float) -> None:
+        moving = distance != 0.0 or rotation != 0.0
+        trans_std = (self.TRANS_NOISE_PER_M * abs(distance)
+                 + self.TRANS_NOISE_PER_RAD * abs(rotation)
+                 + (self.NOISE_FLOOR_M if moving else 0.0))
+        rot_std = (self.ROT_NOISE_PER_RAD * abs(rotation)
+                + self.ROT_NOISE_PER_M * abs(distance)
+                + (self.NOISE_FLOOR_RAD if moving else 0.0))
+
+        for p in self.particles:
+            noisy_distance = distance + self.random.gauss(0.0, trans_std)
+            noisy_rotation = rotation + self.random.gauss(0.0, rot_std)
+            midpoint = p.theta + 0.5 * noisy_rotation
+            p.x += noisy_distance * cos(midpoint)
+            p.y += noisy_distance * sin(midpoint)
+            p.theta = wrap_angle(p.theta + noisy_rotation)
+
+    def _select_beams(self, scan):
+        n = len(scan)
+        if n > self.BEAM_COUNT:
+            step = n/self.BEAM_COUNT
+            scan = [scan[int(i * step)] for i in range(self.BEAM_COUNT)]
+        return [(fx + self.LIDAR_X_OFFSET, fy) for fx, fy in scan]
+
+    def _log_likelihood(self, x,y,theta, beams):
+        c, s = cos(theta), sin(theta)
+        total = 0.0
+        for bx, by in beams:
+            wx = x + bx * c - by * s # robot frame to world frame
+            wy = y + bx * s + by * c
+            row, col = self.grid.world_to_cell(wx, wy)
+            if self.grid.in_bounds(row, col):
+                total += self.log_likelihood_field[row][col]
+            else:
+                total += self.floor_log_likelihood
+        return total
+
+    def _measure(self, scan):
+        beams = self._select_beams(scan)
+        if not beams: 
+            return
+        log_likelihoods = [self._log_likelihood(p.x, p.y, p.theta, beams) for p in self.particles]
+
+        self.w_avg = sum(exp(ll / len(beams)) for ll in log_likelihoods) / len(log_likelihoods)
+
+        best = max(log_likelihoods)
+        new_weights = [p.weight * exp(self.TEMPER * (ll - best)) for p, ll in zip(self.particles, log_likelihoods)]
+        total = sum(new_weights)
+
+        if total <= 0.0:
+            new_weights = [1.0] * len(self.particles)
+            total = float(len(self.particles))
+        for p, w in zip(self.particles, new_weights):
+            p.weight = w/total
+        self.n_eff = 1.0 / sum(p.weight ** 2 for p in self.particles)
+        self.measurment_updates += 1
+        if self.n_eff < self.RESAMPLE_FRACTION * len(self.particles):
+            self._resample()
+
+    def _resample(self):
+        particles = self.particles
+        n = len(particles)
+        step = 1.0/n
+        pointer = self.random.random() * step
+        cumulative = particles[0].weight
+        index = 0
+        fresh = []
+        for m in range(n):
+            target = pointer + m * step
+            while target > cumulative and index < n - 1:
+                index += 1
+                cumulative += particles[index].weight
+            src = particles[index]
+            fresh.append(Particle(
+                src.x + self.random.gauss(0.0, self.JITTER_XY),
+                src.y + self.random.gauss(0.0, self.JITTER_XY),
+                wrap_angle(src.theta + self.random.gauss(0.0, self.JITTER_THETA)),
+                1.0/n
+            ))
+        self.particles = fresh
+        self.n_eff = float(n)
+        self.resample_count += 1
+
+    def _estimate(self):
+        """Collapse the cloud into one pose (mean of the densest clump)."""
+        particles = self.particles
+        if not particles:
+            return Pose2D(*self.initial_pose)
+
+        # 1. Drop particle weight into 25 cm square bins; find the densest 3x3 block.
+        size = self.CLUSTER_BIN_M
+        bins = {}
+        for p in particles:
+            key = (int(p.x // size), int(p.y // size))
+            bins[key] = bins.get(key, 0.0) + p.weight
+        best_key, best_mass = None, -1.0
+        for (kx, ky) in bins:
+            mass = sum(bins.get((kx + dx, ky + dy), 0.0)
+                    for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            if mass > best_mass:
+                best_key, best_mass = (kx, ky), mass
+        seed_x, seed_y = (best_key[0] + 0.5) * size, (best_key[1] + 0.5) * size
+
+        # 2. Keep only particles near that clump.
+        chosen = [p for p in particles
+                if (p.x - seed_x) ** 2 + (p.y - seed_y) ** 2 <= self.CLUSTER_RADIUS_M ** 2]
+        total = sum(p.weight for p in chosen)
+        if not chosen or total <= 0.0:
+            chosen, total = particles, sum(p.weight for p in particles)
+
+        # 3. Weighted mean position; heading by averaging unit vectors.
+        x = sum(p.weight * p.x for p in chosen) / total
+        y = sum(p.weight * p.y for p in chosen) / total
+        theta = atan2(sum(p.weight * sin(p.theta) for p in chosen),
+                    sum(p.weight * cos(p.theta) for p in chosen))
+
+        # Diagnostics: how tight is the clump, and how much of the belief is in it?
+        variance = sum(p.weight * ((p.x - x) ** 2 + (p.y - y) ** 2) for p in chosen) / total
+        self.spread = sqrt(variance)
+        self.cluster_fraction = total / sum(p.weight for p in particles)
+        return Pose2D(x, y, theta)
+
+    @property
+    def converged(self):
+        return self.cluster_fraction > 0.8 and self.spread < 0.15
