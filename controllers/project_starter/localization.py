@@ -52,6 +52,7 @@ class StudentLocalizer:
     ALPHA_SLOW = 0.02          # slow average of match quality (long memory)
     ALPHA_FAST = 0.30          # fast average of match quality (short memory)
     RECOVERY_RATIO = 0.75      # inject only if fast/slow falls below this
+    QUALITY_BEAM_FRACTION = 0.5  # match quality uses each particle's best half of the beams
     MAX_RANDOM_FRACTION = 0.5  # never replace more than half the cloud with random particles
     CLEARANCE_M = 0.09         # random particles stay at least this far from walls
     JUMP_DISTANCE_M = 0.25     # estimate moved this far in ONE step -> a pose jump
@@ -218,26 +219,38 @@ class StudentLocalizer:
             scan = [scan[int(i * step)] for i in range(self.BEAM_COUNT)]
         return [(fx + self.LIDAR_X_OFFSET, fy) for fx, fy in scan]
 
-    def _log_likelihood(self, x,y,theta, beams):
+    def _beam_log_likelihoods(self, x, y, theta, beams):
+        """Log-likelihood of each beam on its own (the score is their sum)."""
         c, s = cos(theta), sin(theta)
-        total = 0.0
+        values = []
         for bx, by in beams:
             wx = x + bx * c - by * s # robot frame to world frame
             wy = y + bx * s + by * c
             row, col = self.grid.world_to_cell(wx, wy)
             if self.grid.in_bounds(row, col):
-                total += self.log_likelihood_field[row][col]
+                values.append(self.log_likelihood_field[row][col])
             else:
-                total += self.floor_log_likelihood
-        return total
+                values.append(self.floor_log_likelihood)
+        return values
+
+    def _log_likelihood(self, x,y,theta, beams):
+        return sum(self._beam_log_likelihoods(x, y, theta, beams))
 
     def _measure(self, scan):
         beams = self._select_beams(scan)
         if not beams: 
             return
-        log_likelihoods = [self._log_likelihood(p.x, p.y, p.theta, beams) for p in self.particles]
+        per_beam = [self._beam_log_likelihoods(p.x, p.y, p.theta, beams) for p in self.particles]
+        log_likelihoods = [sum(values) for values in per_beam]
 
-        self.w_avg = sum(exp(ll / len(beams)) for ll in log_likelihoods) / len(log_likelihoods)
+        # Match quality for kidnap detection: average only each particle's best-matching
+        # beams. An unmapped obstacle (the blocker) spoils the beams that hit it, but the
+        # rest still match the walls, so the quality stays high. After a kidnap, even the
+        # best beams match poorly, so the quality still collapses and recovery fires.
+        keep = max(1, int(self.QUALITY_BEAM_FRACTION * len(beams)))
+        self.w_avg = sum(
+            exp(sum(sorted(values)[-keep:]) / keep) for values in per_beam
+        ) / len(per_beam)
 
         best = max(log_likelihoods)
         new_weights = [p.weight * exp(self.TEMPER * (ll - best)) for p, ll in zip(self.particles, log_likelihoods)]
