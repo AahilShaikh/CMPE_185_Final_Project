@@ -176,6 +176,7 @@ def main() -> None:
         initial_position_std=loc_cfg["initial_position_std_m"],
         initial_heading_std=loc_cfg["initial_heading_std_rad"],
         use_lidar_correction=(loc_cfg["mode"] != "odometry_baseline"),
+        seed=int(loc_cfg.get("seed", 185)),
     )
     localizer.initialize(grid)
     follower = WaypointFollower(
@@ -221,6 +222,11 @@ def main() -> None:
     turning_in_place = False
 
     print("CMPE 185 autonomous indoor delivery starter, release 4.0.0")
+    print(
+        f"Run settings: planning={controller_config.get('planning_mode')}, "
+        f"localization={loc_cfg['mode']}, seed={localizer.seed}, "
+        f"initial std={loc_cfg['initial_position_std_m']} m / {loc_cfg['initial_heading_std_rad']} rad"
+    )
     print("Baseline: calibrated encoder odometry + speed-shaped waypoint following")
     print(
         "Drive parameters: "

@@ -60,10 +60,12 @@ class StudentLocalizer:
     
     def __init__(self, initial_pose: tuple[float, float, float], 
                  particle_count: int = 300, initial_position_std: float = 0.45, 
-                 initial_heading_std: float = 0.5, use_lidar_correction: bool = True) -> None:
+                 initial_heading_std: float = 0.5, use_lidar_correction: bool = True,
+                 seed: int = 185) -> None:
         self.initial_pose = initial_pose
         self.particle_count = particle_count
-        self.random = Random(185)
+        self.seed = seed
+        self.random = Random(seed)   # one seed per experiment trial (config "seed")
         self.particles: list[Particle] = []
         self.initial_position_std = initial_position_std
         self.initial_heading_std = initial_heading_std
