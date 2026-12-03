@@ -175,6 +175,7 @@ def main() -> None:
     best_distance = float("inf")
     last_progress_time = 0.0
     avoid_state = "clear"
+    lost = False
 
     print("CMPE 185 autonomous indoor delivery starter, release 4.0.0")
     print("Baseline: calibrated encoder odometry + speed-shaped waypoint following")
@@ -197,8 +198,9 @@ def main() -> None:
         scan_points = lidar_points_in_robot_frame(lidar)
         estimate = localizer.update(odometry_pose, delta_motion, scan_points, grid)
 
+        lost_now = use_astar and not localizer.converged
         previous_active_waypoint = active_waypoint
-        while active_waypoint < len(route) and follower.distance_to(estimate, route[active_waypoint]) <= controller_config["waypoint_tolerance_m"]:
+        while not lost_now and active_waypoint < len(route) and follower.distance_to(estimate, route[active_waypoint]) <= controller_config["waypoint_tolerance_m"]:
             active_waypoint += 1
         if active_waypoint != previous_active_waypoint:
             safety.reset_for_waypoint()
@@ -220,6 +222,22 @@ def main() -> None:
 
             # Detect if stuck
             now = robot.getTime()
+            if lost_now:
+                lost = True
+                last_progress_time = now # don't call it "stuck" while relocalizing
+            elif lost:
+                # The filter just reconverged after being lost: replan from the corrected pose.
+                lost = False
+                if mission_goal_index < len(goals):
+                    goal = goals[mission_goal_index]
+                    print(f"Relocalized at t={now:.1f}s: replanning to {goal['name']}")
+                    planning_grid = build_planning_grid(static_fine, inflated_wall_map, estimate, scan_points)
+                    new_route = plan_route(estimate, tuple(goal["position"]), planning_grid)
+                    if new_route:
+                        route = new_route
+                        active_waypoint = 0
+                best_distance = float("inf")
+                last_progress_time = now
             # New waypoint so reset the record
             if active_waypoint != previous_active_waypoint:
                 best_distance = float("inf")
@@ -288,7 +306,10 @@ def main() -> None:
                     if x > 0.0 and abs(math.atan2(y, x)) < 0.55
                 ]
                 minimum_front = min(front, default=float("inf"))
-                if minimum_front < STOP_DISTANCE_M:
+                if lost_now:
+                    linear_speed, angular_speed = 0.0, 0.6   # spin in place: fresh scans, no driving blind
+                    avoid_state = "localizing"
+                elif minimum_front < STOP_DISTANCE_M:
                     linear_speed = 0.0
                     avoid_state = "stopped"
                 elif norm < 0.2:

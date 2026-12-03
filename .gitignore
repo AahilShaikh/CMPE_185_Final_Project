@@ -5,3 +5,4 @@ __pycache__/
 *.pycache/
 .vscode/
 .DS_Store
+results/run_*.csv
