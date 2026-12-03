@@ -17,7 +17,7 @@ from localization import StudentLocalizer
 from map_layout import resolve_layout
 from navigation import SafetyLayer, WaypointFollower, potential_field_force, unicycle_to_wheels
 from occupancy_grid import OccupancyGrid
-from odometry import DifferentialDriveOdometry
+from odometry import DifferentialDriveOdometry, wrap_angle
 from visualization import DisplayVisualizer
 from planning import astar, nearest_free_cell, refine_grid, simplify_world_path
 
@@ -28,8 +28,10 @@ INFLATION_M = 0.15
 WALL_MARGIN_M = 0.15 # lidar points within this margin are assumed to belong to the wall
 MARK_RANGE_M = 1.5 # only mark obstacles seen within this range
 K_ATT, MIN_ATT, MAX_ATT = 1.0, 0.5, 1.0
-K_REP, INFLUENCE_M = 0.005, 0.10
-LOOKAHEAD_M = 0.30 # temporary target this far ahead in the field direction for local control
+K_REP, INFLUENCE_M = 0.001, 0.10 # weaker push: about 2x attraction at 6 cm instead of 9x
+LOOKAHEAD_M = 0.30 # temporary target this far ahead in the field direction for the normal follower
+TURN_IN_PLACE_ENTER_RAD = 0.8 # field direction this far off the heading -> stop and rotate (corners)
+TURN_IN_PLACE_EXIT_RAD = 0.2 # ...until it is within this, then turn while driving
 STOP_DISTANCE_M = 0.08 # anything closer than this ahead: rotate only
 STUCK_TIME_S = 8.0 # no progress for this long -> replan (a U-turn takes ~6 s)
 PROGRESS_M = 0.05 # "progress" = 5 cm closer to the waypoint
@@ -70,6 +72,46 @@ def build_planning_grid(static_fine, inflated_wall_map, pose, scan_points):
         if copy.in_bounds(row, col):
             copy.cells[row][col] = copy.occupied_value
     return copy.inflated(INFLATION_M)
+
+def steer_along_field(follower, pose, waypoint, route_end, force_x, force_y, turning_in_place):
+    """Turn the potential-field force into (linear, angular) speeds.
+
+    Steers continuously toward the force direction instead of stopping to rotate
+    on every small change, so the robot slides along the edge of an obstacle's
+    push zone rather than turning back and forth. It still stops and rotates for
+    large turns such as corners (with hysteresis so it does not flicker).
+    """
+    if math.hypot(force_x, force_y) > 1e-6:
+        field_heading = math.atan2(force_y, force_x)
+    else:
+        field_heading = math.atan2(waypoint[1] - pose.y, waypoint[0] - pose.x)
+    heading_error = wrap_angle(field_heading - pose.theta)
+    distance = follower.distance_to(pose, waypoint)
+    follower.last_distance = distance
+    follower.last_heading_error = heading_error
+
+    if turning_in_place:
+        turning_in_place = abs(heading_error) > TURN_IN_PLACE_EXIT_RAD
+    else:
+        turning_in_place = abs(heading_error) >= TURN_IN_PLACE_ENTER_RAD
+
+    angular_speed = max(
+        -follower.maximum_angular_speed,
+        min(follower.maximum_angular_speed, follower.gain_heading * heading_error),
+    )
+    if turning_in_place:
+        follower.state = "rotate"
+        return 0.0, angular_speed, True
+
+    # Same speed shaping as the follower: slow down when misaligned, and near the END of the
+    # route (not near every waypoint: A* waypoints are only ~0.15 m apart, which would
+    # keep the robot at minimum speed the whole time).
+    follower.state = "drive"
+    distance_scale = min(1.0, follower.distance_to(pose, route_end) / follower.slowdown_distance)
+    approach_speed = max(follower.minimum_drive_speed, follower.cruise_speed * distance_scale)
+    linear_speed = approach_speed * max(0.0, math.cos(heading_error))
+    return linear_speed, angular_speed, False
+
 
 def plan_route(pose, goal, planning_grid):
     start_cell = nearest_free_cell(planning_grid, planning_grid.world_to_cell(pose.x, pose.y))
@@ -137,6 +179,7 @@ def main() -> None:
         initial_position_std=loc_cfg["initial_position_std_m"],
         initial_heading_std=loc_cfg["initial_heading_std_rad"],
         use_lidar_correction=(loc_cfg["mode"] != "odometry_baseline"),
+        seed=int(loc_cfg.get("seed", 185)),
     )
     localizer.initialize(grid)
     follower = WaypointFollower(
@@ -179,8 +222,14 @@ def main() -> None:
     last_progress_time = 0.0
     avoid_state = "clear"
     lost = False
+    turning_in_place = False
 
     print("CMPE 185 autonomous indoor delivery starter, release 4.0.0")
+    print(
+        f"Run settings: planning={controller_config.get('planning_mode')}, "
+        f"localization={loc_cfg['mode']}, seed={localizer.seed}, "
+        f"initial std={loc_cfg['initial_position_std_m']} m / {loc_cfg['initial_heading_std_rad']} rad"
+    )
     print("Baseline: calibrated encoder odometry + speed-shaped waypoint following")
     print(
         "Drive parameters: "
@@ -294,15 +343,26 @@ def main() -> None:
                     robot_config["body_radius_m"],
                 )
 
-                # new waypoint is lookahead amount in the direction of the potential field force
                 norm = math.hypot(force_x, force_y)
-                # only update the waypoint if the force is non-zero
-                if norm > 1e-6:
-                    waypoint = (
-                        estimate.x + LOOKAHEAD_M * force_x / norm,
-                        estimate.y + LOOKAHEAD_M * force_y / norm,
+                near_obstacle = any(
+                    math.hypot(x, y) - robot_config["body_radius_m"] <= INFLUENCE_M
+                    for x, y in unmapped_points
+                )
+                if near_obstacle:
+                    # Inside an obstacle's push zone: steer smoothly along the field.
+                    linear_speed, angular_speed, turning_in_place = steer_along_field(
+                        follower, estimate, waypoint, route[-1], force_x, force_y, turning_in_place,
                     )
-                linear_speed, angular_speed = follower.command(estimate, waypoint)
+                else:
+                    # Nothing to avoid: the normal follower, which rotates in place at
+                    # corners so the robot does not cut past wall ends.
+                    turning_in_place = False
+                    if norm > 1e-6:
+                        waypoint = (
+                            estimate.x + LOOKAHEAD_M * force_x / norm,
+                            estimate.y + LOOKAHEAD_M * force_y / norm,
+                        )
+                    linear_speed, angular_speed = follower.command(estimate, waypoint)
 
                 front = [
                     math.hypot(x, y) for x, y in scan_points
