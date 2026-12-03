@@ -14,6 +14,7 @@ from controller import Robot
 
 from coordinate_frames import lidar_point_to_robot_xy
 from localization import StudentLocalizer
+from map_layout import resolve_layout
 from navigation import SafetyLayer, WaypointFollower, potential_field_force, unicycle_to_wheels
 from occupancy_grid import OccupancyGrid
 from odometry import DifferentialDriveOdometry
@@ -89,8 +90,10 @@ def plan_route(pose, goal, planning_grid):
 
 def main() -> None:
     config = load_json(PROJECT_ROOT / "config" / "project_config.json")
-    waypoints_data = load_json(PROJECT_ROOT / "maps" / "waypoints.json")
-    grid = OccupancyGrid.from_files(PROJECT_ROOT / "maps" / "building_map.yaml")
+    layout = resolve_layout(config, PROJECT_ROOT)
+    print(f"Map layout: {layout.name}")
+    waypoints_data = load_json(layout.waypoints_file)
+    grid = OccupancyGrid.from_files(layout.metadata_file, layout.grid_file)
     static_fine = refine_grid(grid, PLANNING_GRID_INTERPOLATION_FACTOR) # for better accuracy when planning
     inflated_wall_map = static_fine.inflated(WALL_MARGIN_M)
     planning_grid = static_fine.inflated(INFLATION_M) # override with dynamic obstacles later
@@ -121,7 +124,7 @@ def main() -> None:
 
     robot_config = config["robot"]
     controller_config = config["controller"]
-    initial_pose = tuple(config["coordinate_frame"]["initial_pose"])
+    initial_pose = tuple(waypoints_data.get("initial_pose", config["coordinate_frame"]["initial_pose"]))
     odometry = DifferentialDriveOdometry(
         robot_config["wheel_radius_m"],
         robot_config["effective_track_width_m"],

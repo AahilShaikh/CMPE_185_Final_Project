@@ -43,13 +43,29 @@
   "map": {
     "metadata_file": "maps/building_map.yaml",
     "grid_file": "maps/building_map.csv",
-    "waypoints_file": "maps/waypoints.json"
+    "waypoints_file": "maps/waypoints.json",
+    "default_layout": "symmetric",
+    "layouts": {
+      "symmetric": {
+        "metadata_file": "maps/building_map.yaml",
+        "grid_file": "maps/building_map.csv",
+        "waypoints_file": "maps/waypoints.json"
+      },
+      "asymmetric": {
+        "metadata_file": "maps/asymmetric_map.yaml",
+        "grid_file": "maps/asymmetric_map.csv",
+        "waypoints_file": "maps/asymmetric_waypoints.json"
+      }
+    }
   },
   "evaluation": {
     "receiver_channel": 7,
     "position_goal_tolerance_m": 0.20,
     "collision_debounce_s": 0.50,
     "floor_contact_height_tolerance_m": 0.005,
-    "log_every_steps": 2
+    "log_every_steps": 2,
+    "random_relocation_seed": null,
+    "random_relocation_clearance_m": 0.25,
+    "random_relocation_min_move_m": 1.0
   }
 }

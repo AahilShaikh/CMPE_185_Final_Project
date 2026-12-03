@@ -98,7 +98,30 @@ With the Webots 3D window focused:
 - `1`, `2`, `3`: move the unexpected obstacle
 - `K`: apply the kidnapped-robot pose change
 - `N`: begin a new CSV log
+- `L`: move the robot to a random free, reachable pose with a random heading
+  (always at least 1 m from where it was, and clear of walls and the blocker)
 - `H`: print the controls
+
+`K` always moves the robot to the same fixed pose (set per layout); `L` picks a
+new random one each press. The console prints the pose and the seed. Set
+`evaluation.random_relocation_seed` in `config/project_config.json` to a number
+to make the sequence of `L` poses repeatable across runs (default `null` = new
+seed every run; the seed is printed so a run can be reproduced).
+
+## Asymmetric layout
+
+`worlds/cmpe185_asymmetric.wbt` is a non-symmetric variant of the building
+(rooms of different sizes, offset doors, a pillar, two stubs and an alcove) so a
+pose and its mirror image never look the same to the LiDAR. Open that world
+instead of `cmpe185_indoor_delivery.wbt` to use it. The world passes
+`--layout asymmetric` to both controllers, so the map, goals, start pose,
+blocker positions (`1`/`2`/`3`) and `K` pose switch automatically; opening the
+original world still uses the original layout.
+
+Layout files: `maps/asymmetric_map.csv|yaml`, `maps/asymmetric_waypoints.json`.
+They are generated (along with the world) by
+`python3 tools/generate_asymmetric_layout.py`; edit `WALL_RECTANGLES` there to
+change the layout, then re-run it.
 
 The supplied starter is expected to complete only the untouched nominal setup
 (blocker position 1). Positions 2 and 3 and `K` are deliberate student tests.

@@ -5,7 +5,10 @@ from __future__ import annotations
 import csv
 import json
 import math
+import random
 import sys
+import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +24,12 @@ from coordinate_frames import (  # noqa: E402
     project_pose_from_webots,
     webots_pose_from_project,
 )
+from map_layout import resolve_layout  # noqa: E402
+from occupancy_grid import OccupancyGrid  # noqa: E402
+
+DEFAULT_BLOCKER_POSITIONS = [(0.0, 0.0), (-2.0, 1.3), (2.0, -1.3)]
+DEFAULT_KIDNAP_POSE = (0.9, -2.1, math.pi)
+BLOCK_HALF_SIZE = 0.225  # the red block is 0.45 m x 0.45 m
 
 
 def wrap_angle(angle: float) -> float:
@@ -79,7 +88,18 @@ class EvaluationSupervisor:
         self.keyboard.enable(self.time_step)
 
         self.config = json.loads((PROJECT_ROOT / "config" / "project_config.json").read_text(encoding="utf-8"))
-        self.waypoints = json.loads((PROJECT_ROOT / "maps" / "waypoints.json").read_text(encoding="utf-8"))
+        self.layout = resolve_layout(self.config, PROJECT_ROOT)
+        self.waypoints = json.loads(self.layout.waypoints_file.read_text(encoding="utf-8"))
+        self.blocker_positions = [tuple(p) for p in self.waypoints.get("blocker_positions", DEFAULT_BLOCKER_POSITIONS)]
+        self.kidnap_pose = tuple(self.waypoints.get("kidnap_pose", DEFAULT_KIDNAP_POSE))
+        self.map_grid = OccupancyGrid.from_files(self.layout.metadata_file, self.layout.grid_file)
+        self.reachable_cells: list[tuple[int, int]] | None = None  # built on first L press
+        self.relocation_count = 0
+        seed = self.config["evaluation"].get("random_relocation_seed")
+        if seed is None:
+            seed = int(time.time()) % 1_000_000
+        self.relocation_seed = int(seed)
+        self.relocation_rng = random.Random(self.relocation_seed)
         goal_lookup = {goal["name"]: goal["position"] for goal in self.waypoints["delivery_goals"]}
         goal_lookup["HOME"] = self.waypoints["home"]["position"]
         self.required_goals = [goal_lookup[name] for name in self.waypoints["required_goal_order"]]
@@ -99,7 +119,11 @@ class EvaluationSupervisor:
         self.print_controls()
 
     def print_controls(self) -> None:
-        print("Evaluation controls: 1/2/3 move blocker, K kidnaps robot, N starts new log, H prints help")
+        print(
+            f"Evaluation controls (layout: {self.layout.name}): 1/2/3 move blocker, "
+            "K kidnaps robot to a fixed pose, L moves robot to a random free pose, "
+            "N starts new log, H prints help"
+        )
 
     def start_new_log(self) -> None:
         if self.log_handle is not None:
@@ -219,21 +243,76 @@ class EvaluationSupervisor:
             self.log_handle.flush()
 
     def move_blocker(self, index: int) -> None:
-        positions = [
-            [0.0, 0.0, 0.18],
-            [-2.0, 1.3, 0.18],
-            [2.0, -1.3, 0.18],
-        ]
-        self.block_node.getField("translation").setSFVec3f(positions[index])
+        x, y = self.blocker_positions[index]
+        self.block_node.getField("translation").setSFVec3f([x, y, 0.18])
         print(f"Moved unexpected obstacle to test position {index + 1}")
 
     def kidnap_robot(self) -> None:
-        project_pose = (0.9, -2.1, math.pi)
-        translation, rotation = webots_pose_from_project(*project_pose)
+        translation, rotation = webots_pose_from_project(*self.kidnap_pose)
         self.robot_node.getField("translation").setSFVec3f(translation)
         self.robot_node.getField("rotation").setSFRotation(rotation)
         self.robot_node.resetPhysics()
         print("Kidnapped-robot perturbation applied")
+
+    def _build_reachable_cells(self) -> list[tuple[int, int]]:
+        """Free cells (with wall clearance) connected to HOME, so L never picks a sealed pocket."""
+        clearance = float(self.config["evaluation"].get("random_relocation_clearance_m", 0.25))
+        inflated = self.map_grid.inflated(clearance)
+        home = self.waypoints["home"]["position"]
+        start = inflated.world_to_cell(home[0], home[1])
+        if inflated.occupied(*start):
+            raise RuntimeError("HOME is not free after clearance inflation; lower random_relocation_clearance_m")
+        seen = {start}
+        queue = deque([start])
+        while queue:
+            row, col = queue.popleft()
+            for d_row, d_col in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                neighbor = (row + d_row, col + d_col)
+                if neighbor not in seen and not inflated.occupied(*neighbor):
+                    seen.add(neighbor)
+                    queue.append(neighbor)
+        return sorted(seen)
+
+    def _distance_to_block(self, x: float, y: float) -> float:
+        block_x, block_y, _ = self.block_node.getField("translation").getSFVec3f()
+        d_x = max(abs(x - block_x) - BLOCK_HALF_SIZE, 0.0)
+        d_y = max(abs(y - block_y) - BLOCK_HALF_SIZE, 0.0)
+        return math.hypot(d_x, d_y)
+
+    def random_relocate_robot(self) -> None:
+        """Teleport the robot to a random reachable free pose with a random heading."""
+        if self.reachable_cells is None:
+            self.reachable_cells = self._build_reachable_cells()
+        clearance = float(self.config["evaluation"].get("random_relocation_clearance_m", 0.25))
+        min_move = float(self.config["evaluation"].get("random_relocation_min_move_m", 1.0))
+        current_x, current_y, _ = self.ground_truth_pose()
+        half = self.map_grid.resolution / 2.0
+
+        pose = None
+        for _ in range(500):
+            row, col = self.relocation_rng.choice(self.reachable_cells)
+            cell_x, cell_y = self.map_grid.cell_to_world(row, col)
+            x = cell_x + self.relocation_rng.uniform(-half, half)
+            y = cell_y + self.relocation_rng.uniform(-half, half)
+            if self._distance_to_block(x, y) < clearance + 0.037:
+                continue
+            if math.hypot(x - current_x, y - current_y) < min_move:
+                continue
+            pose = (x, y, self.relocation_rng.uniform(-math.pi, math.pi))
+            break
+        if pose is None:
+            print("Random relocation failed: no free pose found; try again")
+            return
+
+        translation, rotation = webots_pose_from_project(*pose)
+        self.robot_node.getField("translation").setSFVec3f(translation)
+        self.robot_node.getField("rotation").setSFRotation(rotation)
+        self.robot_node.resetPhysics()
+        self.relocation_count += 1
+        print(
+            f"Random relocation #{self.relocation_count} (seed {self.relocation_seed}): "
+            f"x={pose[0]:.3f} y={pose[1]:.3f} theta={pose[2]:.3f}"
+        )
 
     def process_keys(self) -> None:
         key = self.keyboard.getKey()
@@ -243,6 +322,8 @@ class EvaluationSupervisor:
                 self.move_blocker(int(character) - 1)
             elif character == "K":
                 self.kidnap_robot()
+            elif character == "L":
+                self.random_relocate_robot()
             elif character == "N":
                 self.start_new_log()
             elif character == "H":

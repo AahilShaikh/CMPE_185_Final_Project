@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from math import cos, sin
 
+PARTICLE_TICK_PX = 6
+_LIGHT = (0xD8, 0xB4, 0xFE)  # low-weight particle
+_DARK = (0x6B, 0x21, 0xA8)   # high-weight particle
+
 
 class DisplayVisualizer:
     def __init__(self, display, occupancy_grid) -> None:
@@ -16,6 +20,26 @@ class DisplayVisualizer:
         self.map_height = int(self.grid.height * self.scale)
         self.offset_x = (self.width - self.map_width) // 2
         self.offset_y = (self.height - self.map_height) // 2
+        # Metric extent of the map, used for continuous (non-cell) drawing.
+        self.pixels_per_meter = self.scale / self.grid.resolution
+        self.map_x_min = self.grid.origin_x
+        self.map_y_max = self.grid.origin_y + self.grid.height * self.grid.resolution
+
+    @staticmethod
+    def _particle_color(relative_weight: float) -> int:
+        t = min(1.0, max(0.0, relative_weight))
+        r, g, b = (round(light + (dark - light) * t) for light, dark in zip(_LIGHT, _DARK))
+        return (r << 16) | (g << 8) | b
+
+    def world_to_pixel_exact(self, x: float, y: float) -> tuple[int, int]:
+        """Metres to pixels with plain linear scaling, no cell snapping.
+
+        Unlike ``world_to_pixel`` this does not look up a grid cell, so a
+        particle at x=1.234 m lands at its true sub-cell pixel position.
+        """
+        px = self.offset_x + (x - self.map_x_min) * self.pixels_per_meter
+        py = self.offset_y + (self.map_y_max - y) * self.pixels_per_meter
+        return int(round(px)), int(round(py))
 
     def world_to_pixel(self, x: float, y: float) -> tuple[int, int]:
         row, col = self.grid.world_to_cell(x, y)
@@ -73,24 +97,35 @@ class DisplayVisualizer:
             if 0 <= px < self.width and 0 <= py < self.height:
                 self.display.fillOval(px - 1, py - 1, 2, 2)
 
-        # Draw the MCL particle cloud in purple. Each dot is one particle's
-        # (x, y) hypothesis; the estimated robot pose is drawn on top in red.
-        # Keep particles small so dense clouds remain readable.
-        particle_count = 0
-        if particles:
-            self.display.setColor(0xA855F7)
-            for particle in particles:
-                px_particle, py_particle = self.world_to_pixel(particle.x, particle.y)
-                if 0 <= px_particle < self.width and 0 <= py_particle < self.height:
-                    self.display.fillOval(px_particle - 1, py_particle - 1, 3, 3)
-                    particle_count += 1
-
+        # Estimated robot pose (red dot + heading line).
         px, py = self.world_to_pixel(pose.x, pose.y)
         self.display.setColor(0xDC2626)
         self.display.fillOval(px - 5, py - 5, 10, 10)
         head_x = px + int(14 * cos(pose.theta))
         head_y = py - int(14 * sin(pose.theta))
         self.display.drawLine(px, py, head_x, head_y)
+
+        # MCL particle cloud, drawn LAST so it sits on top of the robot marker.
+        # Each particle is a dot with a short tick showing its heading.  Colour
+        # goes from light (low weight) to dark purple (high weight), relative
+        # to the heaviest particle.
+        particle_count = 0
+        if particles:
+            max_weight = max((p.weight for p in particles), default=0.0)
+            for particle in particles:
+                px_particle, py_particle = self.world_to_pixel_exact(particle.x, particle.y)
+                if not (0 <= px_particle < self.width and 0 <= py_particle < self.height):
+                    continue
+                relative = particle.weight / max_weight if max_weight > 0.0 else 1.0
+                self.display.setColor(self._particle_color(relative))
+                self.display.fillOval(px_particle - 1, py_particle - 1, 3, 3)
+                self.display.drawLine(
+                    px_particle,
+                    py_particle,
+                    px_particle + int(round(PARTICLE_TICK_PX * cos(particle.theta))),
+                    py_particle - int(round(PARTICLE_TICK_PX * sin(particle.theta))),
+                )
+                particle_count += 1
 
         self.display.setColor(0x0F172A)
         self.display.setFont("Arial", 14, True)

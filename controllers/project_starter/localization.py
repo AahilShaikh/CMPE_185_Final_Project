@@ -49,10 +49,7 @@ class StudentLocalizer:
     CLUSTER_BIN_M = 0.25       # bin size used to find the densest clump
     CLUSTER_RADIUS_M = 0.50    # average only particles this close to that clump
 
-    ALPHA_SLOW = 0.02          # slow average of match quality (long memory)
-    ALPHA_FAST = 0.30          # fast average of match quality (short memory)
-    RECOVERY_RATIO = 0.75      # inject only if fast/slow falls below this
-    MAX_RANDOM_FRACTION = 0.5  # never replace more than half the cloud with random particles
+    RECOVERY_FRACTION = 0.05   # share of lowest-weight particles swapped for random ones on EVERY measurement update
     CLEARANCE_M = 0.09         # random particles stay at least this far from walls
     JUMP_DISTANCE_M = 0.25     # estimate moved this far in ONE step -> a pose jump
     JUMP_HEADING_RAD = 0.50    # estimate turned this much more than the wheels did
@@ -84,9 +81,6 @@ class StudentLocalizer:
         self.cluster_fraction = 0.0
 
         self.free_cells = []
-        self.w_slow = None
-        self.w_fast = None
-        self.p_random = 0.0
         self.injection_count = 0
         self.jump_count = 0
         self.pose_jumped = False
@@ -235,6 +229,7 @@ class StudentLocalizer:
         beams = self._select_beams(scan)
         if not beams: 
             return
+        self._inject_random_particles()
         log_likelihoods = [self._log_likelihood(p.x, p.y, p.theta, beams) for p in self.particles]
 
         self.w_avg = sum(exp(ll / len(beams)) for ll in log_likelihoods) / len(log_likelihoods)
@@ -250,11 +245,11 @@ class StudentLocalizer:
             p.weight = w/total
         self.n_eff = 1.0 / sum(p.weight ** 2 for p in self.particles)
         self.measurement_updates += 1
-        self._update_recovery_statistics()
-        if self.n_eff < self.RESAMPLE_FRACTION * len(self.particles) or self.p_random > 0.0:
-            self._resample(self.p_random)
+        if self.n_eff < self.RESAMPLE_FRACTION * len(self.particles):
+            self._resample()
 
-    def _resample(self, random_fraction = 0.0):
+    def _resample(self):
+        """Low-variance resampling with a little jitter on each copied particle."""
         particles = self.particles
         n = len(particles)
         step = 1.0/n
@@ -262,12 +257,7 @@ class StudentLocalizer:
         cumulative = particles[0].weight
         index = 0
         fresh = []
-        if random_fraction > 0.0:
-            self.injection_count += 1
         for m in range(n):
-            if random_fraction > 0.0 and self.random.random() < random_fraction:
-                fresh.append(self._random_particle())      # a fresh guess anywhere on the map
-                continue
             target = pointer + m * step
             while target > cumulative and index < n - 1:
                 index += 1
@@ -282,6 +272,24 @@ class StudentLocalizer:
         self.particles = fresh
         self.n_eff = float(n)
         self.resample_count += 1
+
+    def _inject_random_particles(self):
+        """Always-on recovery: swap the worst few particles for random guesses.
+
+        Done on EVERY measurement update, with no certainty test and no
+        dependence on resampling.  The replaced particles are the lowest-weight
+        ones, so a well-localized cloud loses nothing useful.  After a kidnap,
+        one of the guesses eventually lands near the true pose, scores well and
+        takes over.
+        """
+        n = len(self.particles)
+        n_random = min(n - 1, max(1, round(self.RECOVERY_FRACTION * n)))
+        worst = sorted(range(n), key=lambda i: self.particles[i].weight)[:n_random]
+        for i in worst:
+            fresh = self._random_particle()
+            fresh.weight = 1.0 / n     # average prior weight; the scan decides its fate
+            self.particles[i] = fresh
+        self.injection_count += n_random
 
     def _estimate(self):
         """Collapse the cloud into one pose (mean of the densest clump)."""
@@ -331,17 +339,6 @@ class StudentLocalizer:
                         cy + self.random.uniform(-half, half),
                         self.random.uniform(-pi, pi),
                         1.0 / self.particle_count)
-
-    def _update_recovery_statistics(self):
-        if self.w_slow is None or self.w_fast is None:
-            self.w_slow = self.w_fast = self.w_avg
-        self.w_slow += self.ALPHA_SLOW * (self.w_avg - self.w_slow)
-        self.w_fast += self.ALPHA_FAST * (self.w_avg - self.w_fast)
-        ratio = self.w_fast / self.w_slow if self.w_slow > 0.0 else 1.0
-        if ratio >= self.RECOVERY_RATIO:
-            self.p_random = 0.0        # ordinary dips (e.g. the blocker) are ignored
-        else:
-            self.p_random = min(self.MAX_RANDOM_FRACTION, 1.0 - ratio)
 
     def _check_for_pose_jump(self, estimate, rotation):
         self.pose_jumped = False
