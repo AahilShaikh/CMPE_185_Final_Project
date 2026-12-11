@@ -208,7 +208,16 @@ def main() -> None:
 
     template = (root / "worlds" / "cmpe185_indoor_delivery.wbt").read_text(encoding="utf-8")
     # If the original has already been replaced by a generated world, keep its template parts.
-    (root / "worlds" / "cmpe185_asymmetric.wbt").write_text(build_world(template), encoding="utf-8")
+    world_path = root / "worlds" / "cmpe185_asymmetric.wbt"
+    world_path.write_text(build_world(template), encoding="utf-8")
+    # Regenerating drops the camera landmark panels; put them back (no-op if the
+    # camera extension files are not present).
+    try:
+        import add_camera_landmarks
+    except ImportError:
+        pass
+    else:
+        add_camera_landmarks.patch_world(world_path, "asymmetric")
 
     occupied = sum(cell == 100 for row in grid for cell in row)
     print(f"Wrote {HEIGHT} x {WIDTH} grid ({occupied} occupied cells), yaml, waypoints and world.")

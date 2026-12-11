@@ -1,129 +1,172 @@
-# CMPE 185 Autonomous Indoor Delivery Project
+# CMPE 185 Autonomous Indoor Delivery: LiDAR Particle-Filter Localization, A* Planning, and Camera-Landmark Fusion
 
-## Software
+San José State University, CMPE 185 Autonomous Mobile Robots, Fall 2026 (Dr. Wencen Wu)
 
-- Webots R2025a
-- Python 3 using the interpreter configured by Webots
-- No third-party package is needed to run the controllers
-- Matplotlib is optional and used only by the offline plotting tools
+**Team:** Aahil Shaikh, Hemang Mehra
+**Repository:** `<paste the instructor-accessible GitHub URL here>`
 
-## First run
+An e-puck2 in Webots R2025a starts from an uncertain pose, visits goals A → B → C in order,
+returns HOME, handles an unmapped obstacle, and recovers from a pose change ("kidnapped robot").
+The controller uses only wheel encoders and 2D LiDAR (plus the camera for the extension); it never
+reads ground truth.
 
-1. Extract the complete ZIP; 
-2. From the project root, run the three offline checks:
+## 1. What is implemented
+
+| Stage | Where | What it does |
+|---|---|---|
+| Localization | `controllers/project_starter/localization.py` | Monte Carlo Localization: noisy differential-drive motion model, LiDAR likelihood-field scoring against the static map, effective-sample-size monitoring with conditional resampling, densest-cluster pose estimate, random-particle injection and pose-jump detection for kidnapped-robot recovery |
+| Global planning | `controllers/project_starter/planning.py`, `project_starter.py` | A* on an inflated grid (no diagonal corner cutting, empty result when no path exists); the grid is rebuilt with unmapped LiDAR points; the route is simplified into metric waypoints |
+| Avoidance and replanning | `controllers/project_starter/project_starter.py`, `navigation.py` | Potential-field avoidance of unmapped obstacles, replanning when progress stalls or after the filter re-localizes; the robot spins in place while the belief has not converged |
+| Extension | `controllers/project_starter/landmark_camera.py`, `localization.py`, `CAMERA_EXTENSION.md` | A forward camera detects colored wall panels (known map positions); landmark bearings and ranges weight the particles and re-seed them after a kidnapping. Details and offline results are in `CAMERA_EXTENSION.md` |
+| Baseline comparison | `config/project_config.json` | `localization.mode = "odometry_baseline"` returns pure encoder odometry; `"mcl"` returns the filter estimate |
+
+The Supervisor, maps, reference traces, and most tools come from the provided course package.
+
+## 2. Requirements (everything needed to run)
+
+- **Webots R2025a** (the worlds are written for R2025a; other versions are untested).
+- **Python 3** as configured in Webots (developed and tested with Python 3.12).
+- **No third-party Python packages** are needed to run the controllers, tools, or tests.
+  `matplotlib` is optional and only used for plots by `tools/analyze_run.py` and `tools/plot_expected_route.py`.
+- **Internet access the first time a world is opened.** Each world references the official, version-pinned
+  e-puck PROTO on `raw.githubusercontent.com`; Webots downloads and caches it. After that the project
+  runs offline.
+- The camera and its landmark panels are defined inside the `.wbt` files. No extra assets, models, or
+  downloads are required.
+
+## 3. Setup
+
+1. Clone or extract the **complete** repository. Keep the folder structure intact. In particular, always keep
+   whole `controllers/`, `config/`, `maps/`, `worlds/` and `tools/` folders (see Troubleshooting).
+2. Install Webots R2025a and make sure Webots uses a Python 3 interpreter
+   (`Webots > Preferences > General > Python command`, for example `python3` or the full path to it).
+3. From the project root, run the offline checks. They need no Webots:
 
    ```bash
-   python3 tools/validate_project.py
-   python3 -m unittest discover -s tests -v
-   python3 tools/simulate_baseline.py
+   python3 tools/validate_project.py          # prints: Static project validation passed.
+   python3 -m unittest discover -s tests -v   # 44 tests, all OK
+   python3 tools/simulate_baseline.py         # prints JSON containing "passed": true
    ```
 
-3. Open `worlds/cmpe185_indoor_delivery.wbt` in Webots R2025a. On first load,
-   allow Webots network access so it can download the version-pinned official
-   e-puck PROTO and its assets.
-4. Reset the simulation, leave the blocker at position 1, and run without
-   pressing `1`, `2`, `3`, `K`, or `N`.
-5. The robot should follow HOME → A → B → C → HOME and stop. The evaluation
-   Supervisor writes a CSV under `results/`.
-6. Check the completed run:
+## 4. Running the simulation in Webots
 
-   ```bash
-   python3 tools/check_run_health.py results/run_YYYYMMDD_HHMMSS.csv --require-complete
-   python3 tools/analyze_run.py results/run_YYYYMMDD_HHMMSS.csv
-   ```
+1. Open one of the two worlds (File > Open World):
+   - `worlds/cmpe185_asymmetric.wbt`: non-symmetric layout (different room sizes, offset doors, a pillar,
+     stubs and an alcove). Passes `--layout asymmetric` to both controllers.
+   - `worlds/cmpe185_indoor_delivery.wbt`: the original symmetric layout (`symmetric` is the default layout).
 
-The deterministic controller-in-loop reference completes 23/23 waypoints in
-531.9 s, travels 33.37 m, reaches all four ordered ground-truth goals, returns
-within 0.074 m of HOME, and keeps at least 0.084 m body clearance. A Webots run
-may differ slightly because of contact dynamics, but it must complete the same
-route without a collision or permanent emergency turn. See
-`docs/baseline_validation.md` and `reference/expected_baseline_route.png`.
+   The map, goals, start pose, blocker positions, kidnap pose, and camera landmarks all switch with the world,
+   so no other file needs editing.
+2. Reset the simulation (so both controllers restart), then press Run. The first run needs internet access (Section 2).
+3. Controller console output should include a `Run settings: planning=astar, localization=mcl, seed=...` line and
+   `Camera fusion: on (N landmarks, 96x72 px, ...)`. The Supervisor prints `Evaluation log: results/run_YYYYMMDD_HHMMSS.csv`.
+4. For the untouched nominal run, do not press `1`, `2`, `3`, `K`, `L` or `N`. The robot should follow
+   HOME → A → B → C → HOME and stop.
+5. Each run writes `results/run_YYYYMMDD_HHMMSS.csv` (the `results/` folder is created automatically).
 
-The starter controller uses encoder odometry and the provided waypoints. It
-does not use GPS, Supervisor pose, or the evaluation log. Its initial pose is
-configured only to make the starter demonstration reproducible; teams replace
-this assumption for uncertain-start and kidnapped-robot tests.
+### Keyboard controls (click the Webots 3D view first)
 
-## Correct drive model
+| Key | Action |
+|---|---|
+| `1`, `2`, `3` | Move the unmapped red obstacle to test position 1, 2, or 3 |
+| `K` | Kidnap: move the robot to a fixed pose (set per layout) |
+| `L` | Move the robot to a random free pose and heading, at least 1 m from where it was |
+| `N` | Start a new CSV log |
+| `H` | Print the controls |
 
-The supplied Webots R2025a e-puck2 model uses:
+## 5. Evaluation scenarios
 
-- wheel radius: `0.0200 m`
-- geometric wheel-center spacing: `0.0520 m`
-- calibrated effective track width for odometry/control: `0.0574 m`
-- collision-body radius: `0.037 m`
-- command limit: `6.28 rad/s` (below the model's motor limit)
-- baseline cruise speed: `0.09 m/s`
+| Scenario | How to run |
+|---|---|
+| Nominal | Default world, blocker at position 1, no keys |
+| Uncertain start | Widen the initial belief in `config/project_config.json`: increase `localization.initial_position_std_m` and `initial_heading_std_rad`, then reset and run |
+| Blocked route | Press `2` or `3` (or move the blocker after planning) during the mission |
+| Kidnapped robot | Press `K` (fixed pose) or `L` (random pose) while the robot is moving |
+| Method comparison | Set `localization.mode` to `"odometry_baseline"` for encoder odometry only, or `"mcl"` for LiDAR-corrected localization |
+| Camera on/off | Set `localization.use_camera` to `false` (LiDAR-only) or `true` (LiDAR + camera) |
 
-Both encoder odometry and inverse kinematics use the same effective track
-width. The larger effective value accounts for the Webots contact model during
-turns; substituting the geometric axle length causes heading drift. Details and
-equations are in `docs/drive_model_and_expected_behavior.md`.
+Use `evaluation.random_relocation_seed` to make the `L` pose sequence repeatable (default `null` picks a new
+seed every run; the seed used is printed to the console). The particle filter seed is `localization.seed`.
+Record the seeds and settings for every trial. After changing the config, reset the simulation so the controllers reload it.
 
-## Coordinate convention
+## 6. Configuration (`config/project_config.json`)
 
-The project and Webots world share the ENU `x-y` floor plane:
+| Key | Meaning |
+|---|---|
+| `controller.planning_mode` | `"astar"` (A* + avoidance + replanning) or any other value for the provided waypoint follower |
+| `localization.mode` | `"mcl"` or `"odometry_baseline"` |
+| `localization.particle_count_recommendation` | Number of particles (default 300) |
+| `localization.initial_position_std_m`, `initial_heading_std_rad` | Spread of the initial belief around the configured start pose |
+| `localization.seed` | Random seed of the particle filter |
+| `localization.use_camera` | Enable camera landmark fusion |
+| `camera.*` | Camera resolution, field of view, detection thresholds, processing rate |
+| `landmarks_file` | Landmark panel positions and colors (`config/landmarks.json`) |
+| `evaluation.*` | Goal tolerance, collision debounce, logging rate, relocation seed and limits |
+| `map.layouts` | Map, grid, and waypoint files per layout |
 
-- `x` points right on the supplied map.
-- `y` points upward on the supplied map.
-- `z` is vertical.
-- `theta = 0` points along `+x`; positive heading is counterclockwise about `+z`.
-- Robot and LiDAR data use FLU: local `+x` forward, `+y` left, `+z` up.
+If the loaded world has no `landmark_camera` device, the controller prints a message and runs LiDAR-only.
 
-LiDAR point-cloud `(x, y)` is already `(x_forward, y_left)`. Do not swap or
-negate these components.
+## 7. Analyzing a run
 
-## Package contents
+```bash
+python3 tools/check_run_health.py results/run_YYYYMMDD_HHMMSS.csv --require-complete
+python3 tools/analyze_run.py results/run_YYYYMMDD_HHMMSS.csv     # summary; plots if matplotlib is installed
+```
 
-- `worlds/`: corrected Webots world
-- `controllers/project_starter/`: sensing, odometry, visualization, conservative
-  waypoint baseline, recovery state machine, and student implementation hooks
-- `controllers/evaluation_supervisor/`: public ground-truth logger
-- `maps/`: occupancy grid, metadata, mission goals, and nominal waypoints
-- `config/`: robot, controller, and evaluation parameters
-- `reference/`: canonical expected trace, summary, and trajectory figures
-- `docs/`: assignment, baseline validation, drive model, and project guidance
-- `tools/`: validation, simulation, health checking, plotting, and drive calibration
-- `tests/`: frame, map, odometry, controller, safety, and full-route checks
+Without a file argument, `tools/analyze_run.py` uses the newest `results/run_*.csv`. Note that `.gitignore` excludes
+`results/run_*.csv`; copy the experiment CSVs you want to submit to another folder (or edit `.gitignore`).
 
-Search the starter controller for `STUDENT TODO`. Required student work is
-concentrated in `localization.py`, `planning.py`, and `navigation.py`, with
-`mapping.py` available for a mapping/SLAM extension. Do not modify the public
-Supervisor for evaluated runs.
+## 8. Repository layout
 
-## Evaluation controls
+```
+worlds/        Webots worlds (symmetric original and asymmetric variant), with camera and panels
+controllers/
+  project_starter/        robot controller: odometry, MCL, A*, avoidance, camera detector, display
+  evaluation_supervisor/  public ground-truth logger and keyboard controls (do not modify for evaluated runs)
+maps/          occupancy grids, metadata, goals, and waypoints for both layouts
+config/        project_config.json (all parameters), landmarks.json (camera landmarks)
+tools/         validation, offline simulation, run analysis, layout and landmark generators
+tests/         unit and integration tests (44)
+reference/     expected baseline route and trace from the provided package
+docs/          assignment, baseline validation, drive model, A* pseudocode
+results/       evaluation CSV logs (created at run time)
+CAMERA_EXTENSION.md   camera landmark extension: model, offline results, limits
+VERSION
+```
 
-With the Webots 3D window focused:
+### Offline tools
 
-- `1`, `2`, `3`: move the unexpected obstacle
-- `K`: apply the kidnapped-robot pose change
-- `N`: begin a new CSV log
-- `L`: move the robot to a random free, reachable pose with a random heading
-  (always at least 1 m from where it was, and clear of walls and the blocker)
-- `H`: print the controls
+| Command | Purpose |
+|---|---|
+| `python3 tools/validate_project.py` | Static checks of world, map, and configuration consistency |
+| `python3 tools/simulate_baseline.py` | Deterministic controller-in-the-loop check of the provided baseline |
+| `python3 tools/offline_camera_check.py --layout asymmetric --seeds 2 --poses 3` | Offline kidnap comparison, LiDAR-only vs LiDAR + camera (idealized sensors, not Webots) |
+| `python3 tools/landmark_coverage.py --layout asymmetric` | Fraction of poses from which the camera sees a landmark |
+| `python3 tools/generate_asymmetric_layout.py` | Regenerate the asymmetric map files and world (re-applies camera panels) |
+| `python3 tools/generate_landmarks.py` then `python3 tools/add_camera_landmarks.py` | Regenerate `landmarks.json`, then patch the camera and panels into both worlds (`--check` reports stale worlds) |
 
-`K` always moves the robot to the same fixed pose (set per layout); `L` picks a
-new random one each press. The console prints the pose and the seed. Set
-`evaluation.random_relocation_seed` in `config/project_config.json` to a number
-to make the sequence of `L` poses repeatable across runs (default `null` = new
-seed every run; the seed is printed so a run can be reproduced).
+## 9. Information used by the controller
 
-## Asymmetric layout
+Allowed inputs: wheel encoder angles, 2D LiDAR point cloud, the static occupancy map, the destination sequence,
+robot and map parameters, and the landmark camera frames (landmark positions are map knowledge loaded from
+`config/landmarks.json`). The controller does not use GPS or ground-truth pose, Supervisor calls, the evaluation
+CSV, manual driving, or a route tuned to a hidden test. The Supervisor records ground truth, counts contacts, moves
+the blocker, and relocates the robot, but never sends pose truth to the controller.
 
-`worlds/cmpe185_asymmetric.wbt` is a non-symmetric variant of the building
-(rooms of different sizes, offset doors, a pillar, two stubs and an alcove) so a
-pose and its mirror image never look the same to the LiDAR. Open that world
-instead of `cmpe185_indoor_delivery.wbt` to use it. The world passes
-`--layout asymmetric` to both controllers, so the map, goals, start pose,
-blocker positions (`1`/`2`/`3`) and `K` pose switch automatically; opening the
-original world still uses the original layout.
+## 10. Coordinate frames and drive model
 
-Layout files: `maps/asymmetric_map.csv|yaml`, `maps/asymmetric_waypoints.json`.
-They are generated (along with the world) by
-`python3 tools/generate_asymmetric_layout.py`; edit `WALL_RECTANGLES` there to
-change the layout, then re-run it.
+- World frame is ENU: `x` right, `y` up on the map, `z` vertical. `theta = 0` points along `+x`, counterclockwise positive.
+- Robot, LiDAR, and camera use FLU: local `+x` forward, `+y` left, `+z` up. LiDAR points are already `(x_forward, y_left)`.
+- e-puck2: wheel radius 0.0200 m, effective track width 0.0574 m (calibrated; used for both odometry and control),
+  body radius 0.037 m, baseline cruise speed 0.09 m/s. See `docs/drive_model_and_expected_behavior.md`.
 
-The supplied starter is expected to complete only the untouched nominal setup
-(blocker position 1). Positions 2 and 3 and `K` are deliberate student tests.
+## 11. Troubleshooting
 
-
+| Symptom | Cause and fix |
+|---|---|
+| `ModuleNotFoundError: No module named 'coordinate_frames'`, or `Could not find controller file: evaluation_supervisor` | Part of `controllers/` is missing, usually because a folder was replaced instead of merged when copying files. Restore the missing files from the repository (`git ls-files --deleted \| xargs git checkout --`) or re-extract the full ZIP. |
+| Webots cannot load the e-puck PROTO | No internet on first load. Connect once so Webots can cache it. |
+| Controller starts with the wrong Python or fails to import | Set `Webots > Preferences > General > Python command` to a Python 3 interpreter. |
+| Console says `no 'landmark_camera' device` | The opened world lacks the camera; run `python3 tools/add_camera_landmarks.py`. The controller still runs LiDAR-only. |
+| Tests report `out of date` worlds | Run `python3 tools/add_camera_landmarks.py` and re-run the tests. |
+| Config change has no effect | Reset the simulation so the controllers restart and reload `project_config.json`. |

@@ -58,6 +58,27 @@ class StudentLocalizer:
     CLEARANCE_M = 0.09         # random particles stay at least this far from walls
     JUMP_DISTANCE_M = 0.25     # estimate moved this far in ONE step -> a pose jump
     JUMP_HEADING_RAD = 0.50    # estimate turned this much more than the wheels did
+
+    # ---- camera landmark fusion (extension) -------------------------------
+    # A detection says "a <colour> panel is at bearing b (and maybe range r)".
+    # Panels of one colour may appear at several map positions, so each
+    # observation is scored against the best-matching panel of that colour.
+    LM_SIGMA_BEARING = 0.06      # rad; ~5 pixels of a 96 px / 1.2 rad camera
+    LM_SIGMA_RANGE_REL = 0.15    # range error grows with distance (pixel quantization)
+    LM_SIGMA_RANGE_ABS = 0.08    # m
+    LM_Z_HIT = 0.85
+    LM_Z_RAND = 0.15             # floor so one false detection cannot zero the cloud
+    LM_TEMPER = 0.7              # <1: successive frames of one panel are correlated
+    LM_MIN_MOTION_M = 0.02       # same gating idea as the LiDAR update
+    LM_MIN_ROT = 0.05
+    LM_CONSISTENCY_MIN = 0.35    # cloud-average hit probability below this = belief disagrees with camera
+    LM_STREAK_NEEDED = 3         # inconsistent camera frames in a row before injecting.  The LiDAR
+                                 # match quality (w_avg) is NOT used as a gate: in the logs it stays
+                                 # ~0.97 while the cloud is locked on a wrong look-alike spot.
+    LM_INJECT_FRACTION = 0.25    # share of lowest-weight particles replaced by landmark-guided ones
+    LM_INJECT_TRIES = 25
+    LM_MIN_PLACE_RANGE_M = 0.5   # range sampled when the detection has no usable range
+    LM_MAX_PLACE_RANGE_M = 3.5
     
     def __init__(self, initial_pose: tuple[float, float, float], 
                  particle_count: int = 300, initial_position_std: float = 0.45, 
@@ -93,6 +114,19 @@ class StudentLocalizer:
         self.pose_jumped = False
         self._last_estimate = None
 
+        # camera landmark fusion; stays disabled until set_landmarks() is called
+        self.use_camera = False
+        self.landmarks = []
+        self.landmarks_by_color = {}
+        self.camera_x_offset = 0.0305
+        self.landmark_updates = 0
+        self.landmark_injection_count = 0
+        self.landmark_consistency = 1.0
+        self.landmark_last_injection_update = -1
+        self._lm_streak = 0
+        self._lm_moved = 0.0
+        self._lm_turned = 0.0
+
     def initialize(self, occupancy_grid) -> None:
         """Initialize particles over a region or the free space.
 
@@ -123,8 +157,13 @@ class StudentLocalizer:
         delta_motion: tuple[float, float],
         scan_points_robot: list[tuple[float, float]],
         occupancy_grid,
+        landmark_observations=None,
     ) -> Pose2D:
         """Return the current best pose estimate.
+
+        ``landmark_observations`` (optional) is a list of camera detections
+        (see landmark_camera.Detection) from THIS step, or None when no frame
+        was processed.  It is ignored unless set_landmarks() was called.
 
         STUDENT TODO:
         - Sample the motion model using `delta_motion`.
@@ -148,6 +187,16 @@ class StudentLocalizer:
             self._moved_since_measure = 0.0
             self._turned_since_measure = 0.0
             self._measure(scan_points_robot)
+
+        if self.use_camera and landmark_observations is not None:
+            self._lm_moved += abs(distance)
+            self._lm_turned += abs(rotation)
+            if landmark_observations and (
+                self._lm_moved >= self.LM_MIN_MOTION_M or self._lm_turned >= self.LM_MIN_ROT
+            ):
+                self._lm_moved = 0.0
+                self._lm_turned = 0.0
+                self._measure_landmarks(landmark_observations)
 
         estimate = self._estimate()
         self._check_for_pose_jump(estimate, rotation)
@@ -310,6 +359,144 @@ class StudentLocalizer:
             fresh.weight = 1.0 / n     # average prior weight; the scan decides its fate
             self.particles[i] = fresh
         self.injection_count += n_random
+
+    # ------------------------------------------------------------------
+    # Camera landmark fusion
+    # ------------------------------------------------------------------
+    def set_landmarks(self, landmarks, camera_x_offset: float = 0.0305) -> None:
+        """Enable camera fusion with a list of landmark_camera.Landmark."""
+        self.landmarks = list(landmarks)
+        self.landmarks_by_color = {}
+        for lm in self.landmarks:
+            self.landmarks_by_color.setdefault(lm.color, []).append(lm)
+        self.camera_x_offset = camera_x_offset
+        self.use_camera = bool(self.landmarks)
+
+    def _landmark_hit(self, x, y, theta, obs):
+        """Score one detection under one pose.
+
+        Returns (log_likelihood, hit) where ``hit`` in [0, 1] is the Gaussian
+        agreement with the best-matching panel of the detected colour and the
+        log-likelihood adds a uniform floor for outliers.
+        """
+        cx = x + self.camera_x_offset * cos(theta)
+        cy = y + self.camera_x_offset * sin(theta)
+        best = 0.0
+        for lm in self.landmarks_by_color.get(obs.color, ()):
+            dx, dy = lm.x - cx, lm.y - cy
+            r = hypot(dx, dy)
+            if r < 1e-6:
+                continue
+            # Only the front face of a panel can be seen.
+            if (cx - lm.x) * cos(lm.normal) + (cy - lm.y) * sin(lm.normal) <= 0.0:
+                continue
+            bearing_error = wrap_angle(obs.bearing - (atan2(dy, dx) - theta))
+            z2 = (bearing_error / self.LM_SIGMA_BEARING) ** 2
+            if obs.range_m is not None:
+                sigma_r = self.LM_SIGMA_RANGE_REL * r + self.LM_SIGMA_RANGE_ABS
+                z2 += ((obs.range_m - r) / sigma_r) ** 2
+            hit = exp(-0.5 * z2)
+            if hit > best:
+                best = hit
+        return log(self.LM_Z_HIT * best + self.LM_Z_RAND), best
+
+    def _line_clear(self, x0, y0, x1, y1, stop_short: float = 0.12) -> bool:
+        """True if the straight segment crosses no occupied cell (panel wall excluded)."""
+        dist = hypot(x1 - x0, y1 - y0)
+        steps = int((dist - stop_short) / 0.05)
+        for k in range(1, steps + 1):
+            t = k * 0.05 / dist
+            if self.grid.world_occupied(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t):
+                return False
+        return True
+
+    def _landmark_particle(self, obs, candidates):
+        """Sample a pose consistent with seeing ``obs`` (None if no free sample found)."""
+        n = self.particle_count
+        for _ in range(self.LM_INJECT_TRIES):
+            lm = self.random.choice(candidates)
+            if obs.range_m is not None:
+                r = obs.range_m * (1.0 + self.random.gauss(0.0, self.LM_SIGMA_RANGE_REL)) \
+                    + self.random.gauss(0.0, self.LM_SIGMA_RANGE_ABS)
+            else:
+                r = self.random.uniform(self.LM_MIN_PLACE_RANGE_M, self.LM_MAX_PLACE_RANGE_M)
+            r = max(0.3, r)
+            # Robot is in front of the panel: direction panel -> camera within +-90 deg of the normal.
+            away = lm.normal + self.random.uniform(-0.5 * pi, 0.5 * pi)
+            cam_x = lm.x + r * cos(away)
+            cam_y = lm.y + r * sin(away)
+            bearing = obs.bearing + self.random.gauss(0.0, self.LM_SIGMA_BEARING)
+            theta = wrap_angle(away + pi - bearing)
+            x = cam_x - self.camera_x_offset * cos(theta)
+            y = cam_y - self.camera_x_offset * sin(theta)
+            row, col = self.grid.world_to_cell(x, y)
+            if not self.grid.in_bounds(row, col):
+                continue
+            if self.distance_field[row][col] < self.CLEARANCE_M:
+                continue
+            if not self._line_clear(cam_x, cam_y, lm.x, lm.y):
+                continue
+            return Particle(x, y, theta, 1.0 / n)
+        return None
+
+    def _inject_landmark_particles(self, obs) -> int:
+        """Replace the worst particles with ones placed on the ring the detection implies."""
+        candidates = self.landmarks_by_color.get(obs.color)
+        if not candidates:
+            return 0
+        n = len(self.particles)
+        k = min(n - 1, max(1, round(self.LM_INJECT_FRACTION * n)))
+        worst = sorted(range(n), key=lambda i: self.particles[i].weight)[:k]
+        placed = 0
+        for i in worst:
+            fresh = self._landmark_particle(obs, candidates)
+            if fresh is not None:
+                self.particles[i] = fresh
+                placed += 1
+        self.landmark_injection_count += placed
+        return placed
+
+    def _measure_landmarks(self, observations) -> None:
+        obs_list = [o for o in observations if o.color in self.landmarks_by_color]
+        if not obs_list:
+            return
+        particles = self.particles
+        self.landmark_updates += 1
+
+        # 1. Does the current belief explain what the camera sees?
+        mean_hit = 0.0
+        for p in particles:
+            hits = [self._landmark_hit(p.x, p.y, p.theta, o)[1] for o in obs_list]
+            mean_hit += p.weight * (sum(hits) / len(hits))
+        self.landmark_consistency = mean_hit
+        if mean_hit < self.LM_CONSISTENCY_MIN:
+            self._lm_streak += 1
+        else:
+            self._lm_streak = 0
+
+        # 2. Sustained disagreement with the camera -> kidnap / global localization /
+        #    wrong look-alike lock: seed particles on the ring the best detection implies.
+        if self._lm_streak >= self.LM_STREAK_NEEDED:
+            seed = max(obs_list, key=lambda o: (o.range_m is not None, getattr(o, "area_px", 0)))
+            if self._inject_landmark_particles(seed):
+                self.landmark_last_injection_update = self.landmark_updates
+            self._lm_streak = 0
+
+        # 3. Weight update (independent of the LiDAR update; both multiply).
+        log_w = []
+        for p in particles:
+            ll = sum(self._landmark_hit(p.x, p.y, p.theta, o)[0] for o in obs_list)
+            log_w.append(self.LM_TEMPER * ll)
+        best = max(log_w)
+        new_weights = [p.weight * exp(lw - best) for p, lw in zip(particles, log_w)]
+        total = sum(new_weights)
+        if total <= 0.0:
+            return
+        for p, w in zip(particles, new_weights):
+            p.weight = w / total
+        self.n_eff = 1.0 / sum(p.weight ** 2 for p in particles)
+        if self.n_eff < self.RESAMPLE_FRACTION * len(particles):
+            self._resample()
 
     def _estimate(self):
         """Collapse the cloud into one pose (mean of the densest clump)."""

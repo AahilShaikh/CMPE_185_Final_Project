@@ -68,5 +68,29 @@
     "random_relocation_seed": null,
     "random_relocation_clearance_m": 0.25,
     "random_relocation_min_move_m": 1.0
-  }
+  },
+  "camera": {
+    "enabled": true,
+    "device_name": "landmark_camera",
+    "width": 96,
+    "height": 72,
+    "field_of_view_rad": 1.4,
+    "turret_translation_m": [
+      0.04,
+      0.0,
+      0.0
+    ],
+    "position_in_robot_m": [
+      0.0305,
+      0.0,
+      0.055
+    ],
+    "process_every_steps": 3,
+    "min_saturation": 0.45,
+    "min_value": 0.25,
+    "hue_tolerance_deg": 15.0,
+    "min_blob_pixels": 6,
+    "max_range_m": 4.0
+  },
+  "landmarks_file": "config/landmarks.json"
 }

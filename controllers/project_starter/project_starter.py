@@ -13,6 +13,7 @@ from pathlib import Path
 from controller import Robot
 
 from coordinate_frames import lidar_point_to_robot_xy
+from landmark_camera import CameraModel, LandmarkDetector, load_landmark_map
 from localization import StudentLocalizer
 from map_layout import resolve_layout
 from navigation import SafetyLayer, WaypointFollower, potential_field_force, unicycle_to_wheels
@@ -130,6 +131,49 @@ def plan_route(pose, goal, planning_grid):
     world_waypoints[-1] = tuple(goal)
     return world_waypoints
 
+def setup_landmark_camera(robot, config, layout_name, time_step, localizer):
+    """Enable the landmark camera and fusion if the world has the camera.
+
+    Returns ``(camera, detector)``; both are ``None`` when camera fusion is off
+    or the world has no ``landmark_camera`` device, in which case the controller
+    runs exactly as the LiDAR-only baseline.
+    """
+    cam_cfg = config.get("camera", {})
+    if not config["localization"].get("use_camera", False) or not cam_cfg.get("enabled", True):
+        print("Camera fusion: off (LiDAR-only localization)")
+        return None, None
+    camera = robot.getDevice(cam_cfg.get("device_name", "landmark_camera"))
+    if camera is None:
+        print("Camera fusion: no 'landmark_camera' device in this world -> LiDAR-only localization")
+        return None, None
+    try:
+        lm_map = load_landmark_map(PROJECT_ROOT / config["landmarks_file"], layout_name)
+    except (KeyError, FileNotFoundError) as error:
+        print(f"Camera fusion: cannot load landmarks for layout '{layout_name}' ({error}) -> LiDAR-only")
+        return None, None
+    every = max(1, int(cam_cfg["process_every_steps"]))
+    camera.enable(time_step * every)
+    model = CameraModel(
+        camera.getWidth(), camera.getHeight(), camera.getFov(), float(cam_cfg["position_in_robot_m"][0])
+    )
+    detector = LandmarkDetector(
+        model,
+        lm_map.hues_deg,
+        lm_map.panel_height_m,
+        min_saturation=float(cam_cfg["min_saturation"]),
+        min_value=float(cam_cfg["min_value"]),
+        hue_tolerance_deg=float(cam_cfg["hue_tolerance_deg"]),
+        min_blob_pixels=int(cam_cfg["min_blob_pixels"]),
+        max_range_m=float(cam_cfg["max_range_m"]),
+    )
+    localizer.set_landmarks(lm_map.landmarks, camera_x_offset=model.x_offset)
+    print(
+        f"Camera fusion: on ({len(lm_map.landmarks)} landmarks, {model.width}x{model.height} px, "
+        f"fov {model.fov:.2f} rad, every {every} steps)"
+    )
+    return camera, detector
+
+
 def main() -> None:
     config = load_json(PROJECT_ROOT / "config" / "project_config.json")
     layout = resolve_layout(config, PROJECT_ROOT)
@@ -182,6 +226,9 @@ def main() -> None:
         seed=int(loc_cfg.get("seed", 185)),
     )
     localizer.initialize(grid)
+    camera, detector = setup_landmark_camera(robot, config, layout.name, time_step, localizer)
+    camera_every = max(1, int(config.get("camera", {}).get("process_every_steps", 3)))
+    last_injections = 0
     follower = WaypointFollower(
         robot_config["cruise_speed_m_s"],
         controller_config["waypoint_slowdown_distance_m"],
@@ -248,7 +295,19 @@ def main() -> None:
             right_encoder_value,
         )
         scan_points = lidar_points_in_robot_frame(lidar)
-        estimate = localizer.update(odometry_pose, delta_motion, scan_points, grid)
+        observations = None
+        if detector is not None and step_count % camera_every == 0:
+            observations = detector.detect(camera.getImage())
+        estimate = localizer.update(
+            odometry_pose, delta_motion, scan_points, grid, landmark_observations=observations
+        )
+        if localizer.landmark_injection_count != last_injections:
+            last_injections = localizer.landmark_injection_count
+            print(
+                f"t={robot.getTime():.1f}s: camera landmark injection "
+                f"(consistency {localizer.landmark_consistency:.2f}, "
+                f"{[(o.color, round(o.bearing, 2)) for o in (observations or [])]})"
+            )
 
         lost_now = use_astar and not localizer.converged
         previous_active_waypoint = active_waypoint
