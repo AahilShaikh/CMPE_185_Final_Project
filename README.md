@@ -17,7 +17,7 @@ reads ground truth.
 | Localization | `controllers/project_starter/localization.py` | Monte Carlo Localization: noisy differential-drive motion model, LiDAR likelihood-field scoring against the static map, effective-sample-size monitoring with conditional resampling, densest-cluster pose estimate, random-particle injection and pose-jump detection for kidnapped-robot recovery |
 | Global planning | `controllers/project_starter/planning.py`, `project_starter.py` | A* on an inflated grid (no diagonal corner cutting, empty result when no path exists); the grid is rebuilt with unmapped LiDAR points; the route is simplified into metric waypoints |
 | Avoidance and replanning | `controllers/project_starter/project_starter.py`, `navigation.py` | Potential-field avoidance of unmapped obstacles, replanning when progress stalls or after the filter re-localizes; the robot spins in place while the belief has not converged |
-| Extension | `controllers/project_starter/landmark_camera.py`, `localization.py`, `CAMERA_EXTENSION.md` | A forward camera detects colored wall panels (known map positions); landmark bearings and ranges weight the particles and re-seed them after a kidnapping. Details and offline results are in `CAMERA_EXTENSION.md` |
+| Extension | `controllers/project_starter/landmark_camera.py`, `localization.py` | A forward camera detects colored wall panels (known map positions); landmark bearings and ranges weight the particles and re-seed them after a kidnapping |
 | Baseline comparison | `config/project_config.json` | `localization.mode = "odometry_baseline"` returns pure encoder odometry; `"mcl"` returns the filter estimate |
 
 The Supervisor, maps, reference traces, and most tools come from the provided course package.
@@ -130,7 +130,6 @@ tests/         unit and integration tests (44)
 reference/     expected baseline route and trace from the provided package
 docs/          assignment, baseline validation, drive model, A* pseudocode
 results/       evaluation CSV logs (created at run time)
-CAMERA_EXTENSION.md   camera landmark extension: model, offline results, limits
 VERSION
 ```
 

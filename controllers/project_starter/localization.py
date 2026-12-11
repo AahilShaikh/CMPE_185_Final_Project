@@ -63,7 +63,7 @@ class StudentLocalizer:
     # A detection says "a <colour> panel is at bearing b (and maybe range r)".
     # Panels of one colour may appear at several map positions, so each
     # observation is scored against the best-matching panel of that colour.
-    LM_SIGMA_BEARING = 0.06      # rad; ~5 pixels of a 96 px / 1.2 rad camera
+    LM_SIGMA_BEARING = 0.06      # rad; ~3.4 pixels of a 96 px / 1.4 rad camera (focal ~57 px)
     LM_SIGMA_RANGE_REL = 0.15    # range error grows with distance (pixel quantization)
     LM_SIGMA_RANGE_ABS = 0.08    # m
     LM_Z_HIT = 0.85
