@@ -26,16 +26,16 @@ from planning import astar, nearest_free_cell, refine_grid, simplify_world_path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PLANNING_GRID_INTERPOLATION_FACTOR = 2
 INFLATION_M = 0.15
-WALL_MARGIN_M = 0.15 # lidar points within this margin are assumed to belong to the wall
-MARK_RANGE_M = 1.5 # only mark obstacles seen within this range
+WALL_MARGIN_M = 0.15 
+MARK_RANGE_M = 1.5 
 K_ATT, MIN_ATT, MAX_ATT = 1.0, 0.5, 1.0
-K_REP, INFLUENCE_M = 0.001, 0.10 # weaker push: about 2x attraction at 6 cm instead of 9x
-LOOKAHEAD_M = 0.30 # temporary target this far ahead in the field direction for the normal follower
-TURN_IN_PLACE_ENTER_RAD = 0.8 # field direction this far off the heading -> stop and rotate (corners)
-TURN_IN_PLACE_EXIT_RAD = 0.2 # ...until it is within this, then turn while driving
-STOP_DISTANCE_M = 0.08 # anything closer than this ahead: rotate only
-STUCK_TIME_S = 8.0 # no progress for this long -> replan (a U-turn takes ~6 s)
-PROGRESS_M = 0.05 # "progress" = 5 cm closer to the waypoint
+K_REP, INFLUENCE_M = 0.001, 0.10 
+LOOKAHEAD_M = 0.30
+TURN_IN_PLACE_ENTER_RAD = 0.8 
+TURN_IN_PLACE_EXIT_RAD = 0.2 
+STOP_DISTANCE_M = 0.08 
+STUCK_TIME_S = 8.0 
+PROGRESS_M = 0.05 
 
 
 def load_json(path: Path) -> dict:
@@ -104,9 +104,6 @@ def steer_along_field(follower, pose, waypoint, route_end, force_x, force_y, tur
         follower.state = "rotate"
         return 0.0, angular_speed, True
 
-    # Same speed shaping as the follower: slow down when misaligned, and near the END of the
-    # route (not near every waypoint: A* waypoints are only ~0.15 m apart, which would
-    # keep the robot at minimum speed the whole time).
     follower.state = "drive"
     distance_scale = min(1.0, follower.distance_to(pose, route_end) / follower.slowdown_distance)
     approach_speed = max(follower.minimum_drive_speed, follower.cruise_speed * distance_scale)
@@ -180,9 +177,9 @@ def main() -> None:
     print(f"Map layout: {layout.name}")
     waypoints_data = load_json(layout.waypoints_file)
     grid = OccupancyGrid.from_files(layout.metadata_file, layout.grid_file)
-    static_fine = refine_grid(grid, PLANNING_GRID_INTERPOLATION_FACTOR) # for better accuracy when planning
+    static_fine = refine_grid(grid, PLANNING_GRID_INTERPOLATION_FACTOR)
     inflated_wall_map = static_fine.inflated(WALL_MARGIN_M)
-    planning_grid = static_fine.inflated(INFLATION_M) # override with dynamic obstacles later
+    planning_grid = static_fine.inflated(INFLATION_M) 
 
     robot = Robot()
     time_step = int(robot.getBasicTimeStep())

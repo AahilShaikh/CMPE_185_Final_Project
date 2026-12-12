@@ -1,18 +1,3 @@
-"""Camera landmark detection for the CMPE 185 camera extension.
-
-The world contains thin, flat, solid-colour panels mounted on walls (see
-``config/landmarks.json`` and ``tools/add_camera_landmarks.py``).  They have no
-bounding object, so LiDAR cannot see them and the robot cannot hit them.  The
-camera sees them, and because every colour class has a known set of positions,
-a detection is a *landmark measurement*: "a yellow panel is 2.1 m away at
-0.3 rad to my left".
-
-Nothing here reads ground truth.  Landmark positions are map knowledge, loaded
-from ``landmarks.json`` exactly like the occupancy grid.
-
-Pure Python on purpose: the starter controller must run without NumPy/OpenCV.
-"""
-
 from __future__ import annotations
 
 import colorsys
@@ -55,8 +40,8 @@ class Detection:
 class CameraModel:
     width: int
     height: int
-    fov: float                 # horizontal field of view, rad
-    x_offset: float            # camera position in the robot frame, m (forward)
+    fov: float                 
+    x_offset: float         
 
     @property
     def focal_px(self) -> float:
@@ -176,7 +161,7 @@ class LandmarkDetector:
                 best_name, best_gap = name, gap
         return best_name
 
-    # ------------------------------------------------------------------ frames
+    
     def detect(self, image: bytes) -> list[Detection]:
         """Detect panels in a Webots BGRA frame (``camera.getImage()``)."""
         w, h = self.camera.width, self.camera.height
@@ -239,30 +224,29 @@ class LandmarkDetector:
             or width_px < self.min_blob_width_px
         ):
             return None
-        # A blob cut by the left/right image edge has a biased centre: drop it.
+        
         if c0 == 0 or c1 == cam.width - 1:
             return None
-        # Panels sit above the camera; anything centred below the horizon is a
-        # floor marker, not a landmark.
+        
         row_center = 0.5 * (rmin + rmax + 1)
         if row_center > cam.height / 2.0 + self.horizon_margin_frac * cam.height:
             return None
 
         f = cam.focal_px
         col_center = 0.5 * (c0 + c1 + 1)
-        bearing = math.atan2(cam.width / 2.0 - col_center, f)  # + = left
+        bearing = math.atan2(cam.width / 2.0 - col_center, f)  
 
         clipped_v = rmin == 0 or rmax == cam.height - 1
         range_m: float | None = None
         if not clipped_v and height_px >= self.min_range_height_px:
-            depth = self.panel_height_m * f / height_px        # along optical axis
+            depth = self.panel_height_m * f / height_px        
             planar = depth / max(0.3, math.cos(bearing))
             if planar <= self.max_range_m:
                 range_m = planar
         return Detection(name, bearing, range_m, width_px, height_px, count)
 
 
-# ---------------------------------------------------------------- test helper
+
 def render_landmark_image(
     camera: CameraModel,
     landmarks: list[Landmark],
@@ -283,17 +267,17 @@ def render_landmark_image(
     """
     w, h = camera.width, camera.height
     f = camera.focal_px
-    buf = bytearray(b"\x40\x40\x40\xff" * (w * h))  # dark grey background
+    buf = bytearray(b"\x40\x40\x40\xff" * (w * h)) 
     ch, sh = math.cos(heading), math.sin(heading)
     drawn = []
     for lm in landmarks:
         if visible is not None and not visible(lm):
             continue
         dx, dy = lm.x - cam_x, lm.y - cam_y
-        # Only the front face of the panel can be seen.
+       
         if (cam_x - lm.x) * math.cos(lm.normal) + (cam_y - lm.y) * math.sin(lm.normal) <= 0:
             continue
-        # Panel tangent (perpendicular to the normal) gives the two vertical edges.
+        
         tx, ty = -math.sin(lm.normal), math.cos(lm.normal)
         half = 0.5 * lm_map.panel_width_m
         z_lo, z_hi = lm_map.panel_base_z_m, lm_map.panel_base_z_m + lm_map.panel_height_m
@@ -315,7 +299,7 @@ def render_landmark_image(
         r_lo, r_hi = min(rows), max(rows)
         depth = (dx * ch + dy * sh)
         drawn.append((depth, c_lo, c_hi, r_lo, r_hi, lm.color))
-    # Far to near so nearer panels overwrite farther ones.
+    
     for depth, c_lo, c_hi, r_lo, r_hi, color in sorted(drawn, reverse=True):
         r, g, b = colors_rgb[color]
         for row in range(max(0, int(round(r_lo))), min(h, max(int(round(r_hi)), int(round(r_lo)) + 1))):

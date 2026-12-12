@@ -3,7 +3,7 @@
 San José State University, CMPE 185 Autonomous Mobile Robots, Fall 2026 (Dr. Wencen Wu)
 
 **Team:** Aahil Shaikh, Hemang Mehra
-**Repository:** `<paste the instructor-accessible GitHub URL here>`
+**Repository:** https://github.com/AahilShaikh/CMPE_185_Final_Project
 
 An e-puck2 in Webots R2025a starts from an uncertain pose, visits goals A → B → C in order,
 returns HOME, handles an unmapped obstacle, and recovers from a pose change ("kidnapped robot").
