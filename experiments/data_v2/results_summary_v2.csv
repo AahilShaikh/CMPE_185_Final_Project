@@ -1,0 +1,9 @@
+system,scenario,trials,success_rate,goals_reached,position_rmse_m,heading_rmse_rad,completion_time_s,path_length_m,collisions,recovered,recovery_time_s
+baseline,blocked,5,0/5,0.00 ± 0.00,0.04 ± 0.00,0.01 ± 0.00,-,4.39 ± 0.00,0,-,-
+baseline,kidnap,5,0/5,0.00 ± 0.00,5.53 ± 0.00,0.02 ± 0.00,-,14.33 ± 0.00,0,0/5,-
+baseline,nominal,5,0/5,2.00 ± 0.00,0.11 ± 0.00,0.02 ± 0.00,-,33.43 ± 0.00,0,-,-
+baseline,uncertain_start,5,0/5,0.00 ± 0.00,1.14 ± 0.00,0.61 ± 0.00,-,3.26 ± 0.00,0,-,-
+mcl,blocked,5,5/5,4.00 ± 0.00,0.02 ± 0.00,0.01 ± 0.00,418.18 ± 4.78,25.20 ± 0.02,0,-,-
+mcl,kidnap,5,2/5,2.20 ± 1.64,2.10 ± 1.48,1.71 ± 1.26,423.40 ± 52.75,28.92 ± 3.29,8,3/5,94.93 ± 88.78
+mcl,nominal,5,4/5,3.80 ± 0.45,0.62 ± 0.95,0.26 ± 0.41,407.23 ± 16.98,25.22 ± 0.25,0,-,-
+mcl,uncertain_start,5,3/5,2.80 ± 1.64,0.58 ± 0.87,0.77 ± 1.02,395.90 ± 9.05,22.66 ± 8.21,1,-,-

@@ -1,0 +1,41 @@
+system,scenario,seed,file,end_reason,position_rmse_m,heading_rmse_rad,goals_reached,collisions,success,completion_time_s,path_length_m,kidnap_time_s,recovery_time_s,final_position_error_m,duration_s
+baseline,blocked,1,baseline_blocked_s1.csv,time limit,0.039,0.012,0,0,0,,4.39,,,0.040,1230.7
+baseline,blocked,2,baseline_blocked_s2.csv,time limit,0.039,0.012,0,0,0,,4.39,,,0.040,1224.3
+baseline,blocked,3,baseline_blocked_s3.csv,time limit,0.039,0.012,0,0,0,,4.39,,,0.040,1221.8
+baseline,blocked,4,baseline_blocked_s4.csv,time limit,0.039,0.012,0,0,0,,4.39,,,0.040,1223.0
+baseline,blocked,5,baseline_blocked_s5.csv,time limit,0.039,0.012,0,0,0,,4.39,,,0.040,1211.5
+baseline,kidnap,1,baseline_kidnap_s1.csv,time limit,5.537,0.019,0,0,0,,14.33,90.0,not recovered,5.749,1238.4
+baseline,kidnap,2,baseline_kidnap_s2.csv,time limit,5.536,0.019,0,0,0,,14.33,90.0,not recovered,5.749,1237.1
+baseline,kidnap,3,baseline_kidnap_s3.csv,time limit,5.533,0.019,0,0,0,,14.33,90.0,not recovered,5.749,1216.0
+baseline,kidnap,4,baseline_kidnap_s4.csv,time limit,5.536,0.019,0,0,0,,14.33,90.0,not recovered,5.749,1234.6
+baseline,kidnap,5,baseline_kidnap_s5.csv,time limit,5.532,0.019,0,0,0,,14.33,90.0,not recovered,5.749,1210.9
+baseline,nominal,1,baseline_nominal_s1.csv,mission complete,0.116,0.020,2,0,0,,33.43,,,0.159,625.9
+baseline,nominal,2,baseline_nominal_s2.csv,mission complete,0.111,0.019,2,0,0,,33.43,,,0.159,563.2
+baseline,nominal,3,baseline_nominal_s3.csv,mission complete,0.113,0.020,2,0,0,,33.43,,,0.159,586.9
+baseline,nominal,4,baseline_nominal_s4.csv,mission complete,0.115,0.020,2,0,0,,33.43,,,0.159,608.0
+baseline,nominal,5,baseline_nominal_s5.csv,mission complete,0.116,0.020,2,0,0,,33.43,,,0.159,626.6
+baseline,uncertain_start,1,baseline_uncertain_start_s1.csv,time limit,1.143,0.611,0,0,0,,3.26,,,1.151,1228.8
+baseline,uncertain_start,2,baseline_uncertain_start_s2.csv,time limit,1.143,0.611,0,0,0,,3.26,,,1.151,1258.2
+baseline,uncertain_start,3,baseline_uncertain_start_s3.csv,time limit,1.142,0.611,0,0,0,,3.26,,,1.151,1215.4
+baseline,uncertain_start,4,baseline_uncertain_start_s4.csv,time limit,1.143,0.611,0,0,0,,3.26,,,1.151,1229.4
+baseline,uncertain_start,5,baseline_uncertain_start_s5.csv,time limit,1.143,0.611,0,0,0,,3.26,,,1.151,1254.4
+mcl,blocked,1,mcl_blocked_s1.csv,mission complete,0.020,0.007,4,0,1,411.2,25.14,,,0.011,455.7
+mcl,blocked,2,mcl_blocked_s2.csv,mission complete,0.020,0.006,4,0,1,414.2,25.09,,,0.009,487.7
+mcl,blocked,3,mcl_blocked_s3.csv,mission complete,0.020,0.007,4,0,1,415.0,25.10,,,0.007,483.2
+mcl,blocked,4,mcl_blocked_s4.csv,mission complete,0.020,0.007,4,0,1,416.2,25.11,,,0.012,470.4
+mcl,blocked,5,mcl_blocked_s5.csv,mission complete,0.020,0.006,4,0,1,412.0,25.07,,,0.011,457.0
+mcl,kidnap,1,mcl_kidnap_s1.csv,mission complete,0.183,0.078,4,0,1,375.3,28.12,90.0,0.5,0.013,425.0
+mcl,kidnap,2,mcl_kidnap_s2.csv,mission complete,0.184,0.078,4,0,1,372.9,28.21,90.0,0.4,0.009,415.4
+mcl,kidnap,3,mcl_kidnap_s3.csv,mission complete,0.184,0.077,4,0,1,370.4,28.15,90.0,0.4,0.010,410.9
+mcl,kidnap,4,mcl_kidnap_s4.csv,mission complete,0.179,0.076,4,0,1,374.3,28.14,90.0,0.4,0.010,416.6
+mcl,kidnap,5,mcl_kidnap_s5.csv,mission complete,0.179,0.078,4,0,1,380.0,28.18,90.0,1.0,0.016,411.5
+mcl,nominal,1,mcl_nominal_s1.csv,mission complete,0.022,0.007,4,0,1,396.8,24.98,,,0.016,426.9
+mcl,nominal,2,mcl_nominal_s2.csv,mission complete,0.022,0.007,4,0,1,399.3,24.99,,,0.009,433.3
+mcl,nominal,3,mcl_nominal_s3.csv,mission complete,0.022,0.007,4,0,1,400.7,24.94,,,0.010,431.4
+mcl,nominal,4,mcl_nominal_s4.csv,mission complete,0.021,0.007,4,0,1,399.8,24.98,,,0.009,435.2
+mcl,nominal,5,mcl_nominal_s5.csv,mission complete,0.021,0.007,4,0,1,402.8,24.97,,,0.012,441.6
+mcl,uncertain_start,1,mcl_uncertain_start_s1.csv,mission complete,0.023,0.012,4,0,1,398.1,24.59,,,0.013,440.3
+mcl,uncertain_start,2,mcl_uncertain_start_s2.csv,mission complete,0.022,0.011,4,0,1,401.5,24.59,,,0.007,433.3
+mcl,uncertain_start,3,mcl_uncertain_start_s3.csv,mission complete,0.028,0.012,4,0,1,391.9,24.66,,,0.009,455.7
+mcl,uncertain_start,4,mcl_uncertain_start_s4.csv,mission complete,0.022,0.013,4,0,1,384.5,24.51,,,0.012,433.9
+mcl,uncertain_start,5,mcl_uncertain_start_s5.csv,mission complete,0.203,0.111,4,0,1,405.7,24.61,,,0.012,455.0

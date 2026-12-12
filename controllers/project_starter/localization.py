@@ -30,54 +30,51 @@ class StudentLocalizer:
     Z_HIT = 0.85
     Z_RAND = 0.15
 
-    TRANS_NOISE_PER_M = 0.10     # m of position noise per m travelled
-    TRANS_NOISE_PER_RAD = 0.02   # m of position noise per rad turned
-    ROT_NOISE_PER_RAD = 0.10     # rad of heading noise per rad turned
-    ROT_NOISE_PER_M = 0.10       # rad of heading noise per m travelled
-    NOISE_FLOOR_M = 0.0005       # tiny constant noise while moving
+    TRANS_NOISE_PER_M = 0.10     
+    TRANS_NOISE_PER_RAD = 0.02   
+    ROT_NOISE_PER_RAD = 0.10     
+    ROT_NOISE_PER_M = 0.10      
+    NOISE_FLOOR_M = 0.0005       
     NOISE_FLOOR_RAD = 0.001
 
-    BEAM_COUNT = 36            # LiDAR beams used per update
-    TEMPER = 0.5               # <1 softens scores because beams are not independent
-    LIDAR_X_OFFSET = -0.0095   # m; the LiDAR sits 9.5 mm behind the robot origin
-    MEASURE_MIN_DIST = 0.02    # m moved before the next measurement update
-    MEASURE_MIN_ROT = 0.05     # rad turned before the next measurement update
+    BEAM_COUNT = 36            
+    TEMPER = 0.5               
+    LIDAR_X_OFFSET = -0.0095  
+    MEASURE_MIN_DIST = 0.02    
+    MEASURE_MIN_ROT = 0.05     
 
-    RESAMPLE_FRACTION = 0.5    # resample when N_eff < fraction * N
-    JITTER_XY = 0.01           # m of spread added to each copied particle
-    JITTER_THETA = 0.01        # rad
-    CLUSTER_BIN_M = 0.25       # bin size used to find the densest clump
-    CLUSTER_RADIUS_M = 0.50    # average only particles this close to that clump
+    RESAMPLE_FRACTION = 0.5    
+    JITTER_XY = 0.01           
+    JITTER_THETA = 0.01        
+    CLUSTER_BIN_M = 0.25      
+    CLUSTER_RADIUS_M = 0.50   
 
-    RECOVERY_FRACTION = 0.05   # share of lowest-weight particles swapped for random ones on EVERY measurement update
-    ALPHA_SLOW = 0.02          # slow average of match quality (long memory)
-    ALPHA_FAST = 0.30          # fast average of match quality (short memory)
-    RECOVERY_RATIO = 0.75      # inject only if fast/slow falls below this
-    QUALITY_BEAM_FRACTION = 1.0  # 1.0 = all beams (original). 0.5 stopped box false alarms but broke kidnap recovery in Webots
-    MAX_RANDOM_FRACTION = 0.5  # never replace more than half the cloud with random particles
-    CLEARANCE_M = 0.09         # random particles stay at least this far from walls
-    JUMP_DISTANCE_M = 0.25     # estimate moved this far in ONE step -> a pose jump
-    JUMP_HEADING_RAD = 0.50    # estimate turned this much more than the wheels did
+    RECOVERY_FRACTION = 0.05  
+    ALPHA_SLOW = 0.02          
+    ALPHA_FAST = 0.30         
+    RECOVERY_RATIO = 0.75      
+    QUALITY_BEAM_FRACTION = 1.0 
+    MAX_RANDOM_FRACTION = 0.5  
+    CLEARANCE_M = 0.09       
+    JUMP_DISTANCE_M = 0.25     
+    JUMP_HEADING_RAD = 0.50    
 
-    # ---- camera landmark fusion (extension) -------------------------------
-    # A detection says "a <colour> panel is at bearing b (and maybe range r)".
-    # Panels of one colour may appear at several map positions, so each
-    # observation is scored against the best-matching panel of that colour.
-    LM_SIGMA_BEARING = 0.06      # rad; ~3.4 pixels of a 96 px / 1.4 rad camera (focal ~57 px)
-    LM_SIGMA_RANGE_REL = 0.15    # range error grows with distance (pixel quantization)
-    LM_SIGMA_RANGE_ABS = 0.08    # m
+    # extension variables
+    LM_SIGMA_BEARING = 0.06      
+    LM_SIGMA_RANGE_REL = 0.15    
+    LM_SIGMA_RANGE_ABS = 0.08    
     LM_Z_HIT = 0.85
-    LM_Z_RAND = 0.15             # floor so one false detection cannot zero the cloud
-    LM_TEMPER = 0.7              # <1: successive frames of one panel are correlated
-    LM_MIN_MOTION_M = 0.0        # 0 = update on every processed camera frame. The old 2 cm gate let a
-    LM_MIN_ROT = 0.0             # look-alike LiDAR particle take over between camera updates (nominal s4)
-    LM_CONSISTENCY_MIN = 0.35    # cloud-average hit probability below this = belief disagrees with camera
-    LM_STREAK_NEEDED = 3         # inconsistent camera frames in a row before injecting.  The LiDAR
-                                 # match quality (w_avg) is NOT used as a gate: in the logs it stays
-                                 # ~0.97 while the cloud is locked on a wrong look-alike spot.
-    LM_INJECT_FRACTION = 0.25    # share of lowest-weight particles replaced by landmark-guided ones
+    LM_Z_RAND = 0.15            
+    LM_TEMPER = 0.7              
+    LM_MIN_MOTION_M = 0.0       
+    LM_MIN_ROT = 0.0             
+    LM_CONSISTENCY_MIN = 0.35    
+    LM_STREAK_NEEDED = 3         
+                                 
+                                 
+    LM_INJECT_FRACTION = 0.25    
     LM_INJECT_TRIES = 25
-    LM_MIN_PLACE_RANGE_M = 0.5   # range sampled when the detection has no usable range
+    LM_MIN_PLACE_RANGE_M = 0.5  
     LM_MAX_PLACE_RANGE_M = 3.5
     
     def __init__(self, initial_pose: tuple[float, float, float], 
@@ -87,7 +84,7 @@ class StudentLocalizer:
         self.initial_pose = initial_pose
         self.particle_count = particle_count
         self.seed = seed
-        self.random = Random(seed)   # one seed per experiment trial (config "seed")
+        self.random = Random(seed)   
         self.particles: list[Particle] = []
         self.initial_position_std = initial_position_std
         self.initial_heading_std = initial_heading_std
@@ -128,13 +125,7 @@ class StudentLocalizer:
         self._lm_turned = 0.0
 
     def initialize(self, occupancy_grid) -> None:
-        """Initialize particles over a region or the free space.
-
-        STUDENT TODO:
-        1. Select an initial belief for each required test scenario.
-        2. Reject particles that fall in occupied cells.
-        3. Give valid particles normalized weights.
-        """
+        """Initialize particles over a region or the free space."""
         self.particles = []
 
         self.grid = occupancy_grid
@@ -164,16 +155,6 @@ class StudentLocalizer:
         ``landmark_observations`` (optional) is a list of camera detections
         (see landmark_camera.Detection) from THIS step, or None when no frame
         was processed.  It is ignored unless set_landmarks() was called.
-
-        STUDENT TODO:
-        - Sample the motion model using `delta_motion`.
-        - Evaluate a LiDAR measurement likelihood on the supplied map.
-        - Normalize weights and monitor effective sample size.
-        - Resample when appropriate.
-        - Estimate the pose, treating heading as a circular quantity.
-        - Add a recovery mechanism for the kidnapped-robot test.
-
-        The pass-through below keeps the starter project runnable.
         """
         _ = delta_motion, scan_points_robot, occupancy_grid
         distance, rotation = delta_motion
@@ -207,7 +188,7 @@ class StudentLocalizer:
     def _build_distance_field(self, grid):
         height, width, res = grid.height, grid.width, grid.resolution
 
-        ## Initialize dist[row][col] as very high distance from walls then update wall cells to 0 distance
+        
         dist = [[1e9] * width for _ in range(height)]
         queue = []
         for row in range(height):
@@ -294,10 +275,6 @@ class StudentLocalizer:
         per_beam = [self._beam_log_likelihoods(p.x, p.y, p.theta, beams) for p in self.particles]
         log_likelihoods = [sum(values) for values in per_beam]
 
-        # Match quality for kidnap detection: average only each particle's best-matching
-        # beams. An unmapped obstacle (the blocker) spoils the beams that hit it, but the
-        # rest still match the walls, so the quality stays high. After a kidnap, even the
-        # best beams match poorly, so the quality still collapses and recovery fires.
         keep = max(1, int(self.QUALITY_BEAM_FRACTION * len(beams)))
         self.w_avg = sum(
             exp(sum(sorted(values)[-keep:]) / keep) for values in per_beam
@@ -356,13 +333,11 @@ class StudentLocalizer:
         worst = sorted(range(n), key=lambda i: self.particles[i].weight)[:n_random]
         for i in worst:
             fresh = self._random_particle()
-            fresh.weight = 1.0 / n     # average prior weight; the scan decides its fate
+            fresh.weight = 1.0 / n     
             self.particles[i] = fresh
         self.injection_count += n_random
 
-    # ------------------------------------------------------------------
     # Camera landmark fusion
-    # ------------------------------------------------------------------
     def set_landmarks(self, landmarks, camera_x_offset: float = 0.0305) -> None:
         """Enable camera fusion with a list of landmark_camera.Landmark."""
         self.landmarks = list(landmarks)
@@ -421,7 +396,7 @@ class StudentLocalizer:
             else:
                 r = self.random.uniform(self.LM_MIN_PLACE_RANGE_M, self.LM_MAX_PLACE_RANGE_M)
             r = max(0.3, r)
-            # Robot is in front of the panel: direction panel -> camera within +-90 deg of the normal.
+
             away = lm.normal + self.random.uniform(-0.5 * pi, 0.5 * pi)
             cam_x = lm.x + r * cos(away)
             cam_y = lm.y + r * sin(away)
@@ -531,7 +506,6 @@ class StudentLocalizer:
         theta = atan2(sum(p.weight * sin(p.theta) for p in chosen),
                     sum(p.weight * cos(p.theta) for p in chosen))
 
-        # Diagnostics: how tight is the clump, and how much of the belief is in it?
         variance = sum(p.weight * ((p.x - x) ** 2 + (p.y - y) ** 2) for p in chosen) / total
         self.spread = sqrt(variance)
         self.cluster_fraction = total / sum(p.weight for p in particles)

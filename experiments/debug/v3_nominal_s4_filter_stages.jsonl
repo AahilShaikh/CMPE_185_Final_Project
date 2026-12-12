@@ -1,0 +1,10 @@
+{"t": 139.52, "stage": "_inject_random_particles", "ref_mass": [1.0, 1.0], "bad_mass": [0, 0], "bad_count": [0, 0], "n_eff": 169.2, "top": [-0.04, 0.37, -0.0, 0.0076]}
+{"t": 139.52, "stage": "_measure", "ref_mass": [1.0, 1.0], "bad_mass": [0, 0], "bad_count": [0, 0], "n_eff": 163.3, "top": [-0.04, 0.37, -0.0, 0.0081]}
+{"t": 139.808, "stage": "_inject_random_particles", "ref_mass": [1.0, 1.0], "bad_mass": [0, 0.0033], "bad_count": [0, 1], "n_eff": 163.3, "top": [-0.02, 0.37, 0.0, 0.0081]}
+{"t": 139.808, "stage": "_resample", "ref_mass": [0.8473, 0.8467], "bad_mass": [0.1526, 0.1533], "bad_count": [1, 46], "n_eff": 300.0, "top": [-0.02, 0.39, 0.01, 0.0033]}
+{"t": 139.808, "stage": "_measure", "ref_mass": [1.0, 0.8467], "bad_mass": [0, 0.1533], "bad_count": [0, 46], "n_eff": 300.0, "top": [-0.02, 0.39, 0.01, 0.0033]}
+{"t": 140.096, "stage": "_inject_random_particles", "ref_mass": [0.8467, 0.8], "bad_mass": [0.1533, 0.15], "bad_count": [46, 45], "n_eff": 300.0, "top": [1.09, -0.75, -2.05, 0.0033]}
+{"t": 140.096, "stage": "_resample", "ref_mass": [0.0183, 0.02], "bad_mass": [0.9817, 0.98], "bad_count": [45, 294], "n_eff": 300.0, "top": [3.71, 0.71, -1.59, 0.0033]}
+{"t": 140.096, "stage": "_measure", "ref_mass": [0.8467, 0.02], "bad_mass": [0.1533, 0.98], "bad_count": [46, 294], "n_eff": 300.0, "top": [3.71, 0.71, -1.59, 0.0033]}
+{"t": 140.16, "stage": "_resample", "ref_mass": [0.2099, 0.21], "bad_mass": [0.7901, 0.79], "bad_count": [294, 237], "n_eff": 300.0, "top": [3.72, 0.69, -1.6, 0.0033]}
+{"t": 140.16, "stage": "_measure_landmarks", "ref_mass": [0.02, 0.21], "bad_mass": [0.98, 0.79], "bad_count": [294, 237], "n_eff": 300.0, "top": [3.72, 0.69, -1.6, 0.0033]}

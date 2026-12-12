@@ -1,0 +1,2 @@
+6204ec1
+LiDAR-only MCL (no camera), QUALITY_BEAM_FRACTION=1.0

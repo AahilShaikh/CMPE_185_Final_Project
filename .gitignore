@@ -6,3 +6,4 @@ __pycache__/
 .vscode/
 .DS_Store
 results/run_*.csv
+results/run_*_summary.json
