@@ -69,8 +69,8 @@ class StudentLocalizer:
     LM_Z_HIT = 0.85
     LM_Z_RAND = 0.15             # floor so one false detection cannot zero the cloud
     LM_TEMPER = 0.7              # <1: successive frames of one panel are correlated
-    LM_MIN_MOTION_M = 0.02       # same gating idea as the LiDAR update
-    LM_MIN_ROT = 0.05
+    LM_MIN_MOTION_M = 0.0        # 0 = update on every processed camera frame. The old 2 cm gate let a
+    LM_MIN_ROT = 0.0             # look-alike LiDAR particle take over between camera updates (nominal s4)
     LM_CONSISTENCY_MIN = 0.35    # cloud-average hit probability below this = belief disagrees with camera
     LM_STREAK_NEEDED = 3         # inconsistent camera frames in a row before injecting.  The LiDAR
                                  # match quality (w_avg) is NOT used as a gate: in the logs it stays
