@@ -101,7 +101,7 @@ def fig_trajectory_and_error() -> None:
         ax.grid(alpha=0.3)
         ax.legend(fontsize=7, loc="lower right")
     axes[0].set_ylabel("y (m)")
-    fig.savefig(OUT / "fig3_trajectories_nominal_s1.png")
+    fig.savefig(OUT / "extra_trajectories_nominal_s1.png")
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(6.4, 2.8))
@@ -112,7 +112,7 @@ def fig_trajectory_and_error() -> None:
     ax.set_xlim(0, max(col(mcl, "time_s")))
     ax.grid(alpha=0.3)
     ax.legend()
-    fig.savefig(OUT / "fig4_position_error_nominal_s1.png")
+    fig.savefig(OUT / "fig3_position_error_nominal_s1.png")
     plt.close(fig)
 
 
@@ -134,7 +134,7 @@ def fig_kidnap() -> None:
         ax.grid(alpha=0.3, which="both")
     axes[0].set_ylabel("Position error (m, log scale)")
     axes[2].legend(fontsize=7, loc="upper right")
-    fig.savefig(OUT / "fig5_kidnap_recovery.png")
+    fig.savefig(OUT / "fig4_kidnap_recovery.png")
     plt.close(fig)
 
 
@@ -175,7 +175,7 @@ def fig_failure() -> None:
     ax.set_title("Filter steps around the jump")
     ax.grid(alpha=0.3)
     ax.legend(fontsize=7)
-    fig.savefig(OUT / "fig6_failure_v3_nominal_s4.png")
+    fig.savefig(OUT / "fig5_false_jump_2cm_gate_nominal_s4.png")
     plt.close(fig)
 
 
