@@ -57,6 +57,10 @@ The Supervisor, maps, reference traces, and most tools come from the provided co
 
    The map, goals, start pose, blocker positions, kidnap pose, and camera landmarks all switch with the world,
    so no other file needs editing.
+
+   We built the asymmetric world while exploring how much of the localization difficulty comes from the
+   symmetric map. It is not used for any results in the report: every reported experiment ran in
+   `worlds/cmpe185_indoor_delivery.wbt` (Section 8).
 2. Reset the simulation (so both controllers restart), then press Run. The first run needs internet access (Section 2).
 3. Controller console output should include a `Run settings: planning=astar, localization=mcl, seed=...` line and
    `Camera fusion: on (N landmarks, 96x72 px, ...)`. The Supervisor prints `Evaluation log: results/run_YYYYMMDD_HHMMSS.csv`.
@@ -116,7 +120,53 @@ python3 tools/analyze_run.py results/run_YYYYMMDD_HHMMSS.csv     # summary; plot
 Without a file argument, `tools/analyze_run.py` uses the newest `results/run_*.csv`. Note that `.gitignore` excludes
 `results/run_*.csv`; copy the experiment CSVs you want to submit to another folder (or edit `.gitignore`).
 
-## 8. Repository layout
+## 8. Reported experiments
+
+Everything behind the tables and figures in the report is in `experiments/`.
+
+### Settings
+
+- World: `worlds/cmpe185_indoor_delivery.wbt` (symmetric layout), Webots R2025a, 32 ms time step.
+- Seeds 1 to 5. For seed `N`, set `localization.seed` to `N` in `config/project_config.json` and add
+  `randomSeed N` to the `WorldInfo` node of the world (below `basicTimeStep 32`).
+- Time limit: 1200 s of simulated time. Goal tolerance: 0.20 m (`evaluation.position_goal_tolerance_m`).
+- Each system runs each scenario once per seed: 5 trials per system and scenario.
+
+| System | `controller.planning_mode` | `localization.mode` | Code |
+|---|---|---|---|
+| Baseline (encoder odometry) | `"provided_waypoints"` | `"odometry_baseline"` | current |
+| Our approach (MCL + camera every frame) | `"astar"` | `"mcl"`, `use_camera: true` | current (`3f9b5c7`) |
+| Ablation: LiDAR only | `"astar"` | `"mcl"` | commit `6204ec1` with `QUALITY_BEAM_FRACTION = 1.0` in `localization.py` |
+| Ablation: camera with 2 cm gate | `"astar"` | `"mcl"`, `use_camera: true` | commit `8ea4905` with `QUALITY_BEAM_FRACTION = 1.0` (camera gate `LM_MIN_MOTION_M = 0.02`, `LM_MIN_ROT = 0.05`) |
+
+| Scenario | Initial belief std (`initial_position_std_m`, `initial_heading_std_rad`) | Event |
+|---|---|---|
+| Nominal | 0.45, 0.50 | None; blocker stays at position 1 |
+| Uncertain start | 1.0, 1.0 | Robot starts at (-2.8, -1.9, 0.6) instead of (-3.2, -2.2, 0): set the robot's `translation -2.8 -1.9 0` and `rotation 0 0 1 0.6` in the world |
+| Blocked route | 0.45, 0.50 | Blocker moved to position 2 (key `2`) at t = 5 s |
+| Kidnapped robot | 0.45, 0.50 | Kidnap to the fixed pose (0.9, -2.1, pi) (key `K`) at t = 90 s |
+
+### Files
+
+| Path | Contents |
+|---|---|
+| `experiments/data/` | Evaluation Supervisor CSV of every run of the baseline and our approach (40 runs) |
+| `experiments/data_v2/data/`, `experiments/data_v3/data/` | The same 40 runs for the LiDAR-only and 2 cm camera gate ablations |
+| `experiments/run_log.csv` (and `data_v2/run_log_v2.csv`, `data_v3/run_log_v3.csv`) | Which CSV belongs to which system, scenario, and seed |
+| `experiments/code_version.txt` (and the `_v2`, `_v3` versions) | Commit and settings used for each data set |
+| `experiments/results_trials.csv`, `results_summary.csv` (and the `_v2`, `_v3` versions) | Metrics per run and per system and scenario (report Tables II and IV; the ablation versions give Table III) |
+| `experiments/debug/` | Evaluation log and particle-filter trace of the 2 cm camera gate failure (nominal, seed 4) behind Fig. 5. The trace came from a one-off instrumented run and cannot be regenerated with the code in this repository |
+| `experiments/figures/` | Report figures: `fig1_architecture.png` to `fig5_false_jump_2cm_gate_nominal_s4.png` match Figs. 1 to 5; `extra_trajectories_nominal_s1.png` is not in the report |
+
+Metrics are defined in the docstring of `experiments/summarize.py` (success, completion time, recovery time, RMSE).
+To recompute the results and figures from the logs, run from the project root:
+
+```bash
+python3 experiments/summarize.py      # writes experiments/results_trials.csv and results_summary.csv
+python3 experiments/make_figures.py   # writes experiments/figures/ (needs matplotlib)
+```
+
+## 9. Repository layout
 
 ```
 worlds/        Webots worlds (symmetric original and asymmetric variant), with camera and panels
@@ -130,6 +180,7 @@ tests/         unit and integration tests (44)
 reference/     expected baseline route and trace from the provided package
 docs/          assignment, baseline validation, drive model, A* pseudocode
 results/       evaluation CSV logs (created at run time)
+experiments/   logs, results, figures, and analysis scripts for the report (Section 8)
 VERSION
 ```
 
@@ -144,7 +195,7 @@ VERSION
 | `python3 tools/generate_asymmetric_layout.py` | Regenerate the asymmetric map files and world (re-applies camera panels) |
 | `python3 tools/generate_landmarks.py` then `python3 tools/add_camera_landmarks.py` | Regenerate `landmarks.json`, then patch the camera and panels into both worlds (`--check` reports stale worlds) |
 
-## 9. Information used by the controller
+## 10. Information used by the controller
 
 Allowed inputs: wheel encoder angles, 2D LiDAR point cloud, the static occupancy map, the destination sequence,
 robot and map parameters, and the landmark camera frames (landmark positions are map knowledge loaded from
@@ -152,14 +203,14 @@ robot and map parameters, and the landmark camera frames (landmark positions are
 CSV, manual driving, or a route tuned to a hidden test. The Supervisor records ground truth, counts contacts, moves
 the blocker, and relocates the robot, but never sends pose truth to the controller.
 
-## 10. Coordinate frames and drive model
+## 11. Coordinate frames and drive model
 
 - World frame is ENU: `x` right, `y` up on the map, `z` vertical. `theta = 0` points along `+x`, counterclockwise positive.
 - Robot, LiDAR, and camera use FLU: local `+x` forward, `+y` left, `+z` up. LiDAR points are already `(x_forward, y_left)`.
 - e-puck2: wheel radius 0.0200 m, effective track width 0.0574 m (calibrated; used for both odometry and control),
   body radius 0.037 m, baseline cruise speed 0.09 m/s. See `docs/drive_model_and_expected_behavior.md`.
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
