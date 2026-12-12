@@ -53,7 +53,7 @@ class StudentLocalizer:
     ALPHA_SLOW = 0.02          # slow average of match quality (long memory)
     ALPHA_FAST = 0.30          # fast average of match quality (short memory)
     RECOVERY_RATIO = 0.75      # inject only if fast/slow falls below this
-    QUALITY_BEAM_FRACTION = 0.5  # match quality uses each particle's best half of the beams
+    QUALITY_BEAM_FRACTION = 1.0  # 1.0 = all beams (original). 0.5 stopped box false alarms but broke kidnap recovery in Webots
     MAX_RANDOM_FRACTION = 0.5  # never replace more than half the cloud with random particles
     CLEARANCE_M = 0.09         # random particles stay at least this far from walls
     JUMP_DISTANCE_M = 0.25     # estimate moved this far in ONE step -> a pose jump
