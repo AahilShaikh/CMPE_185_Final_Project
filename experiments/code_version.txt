@@ -1,0 +1,2 @@
+3f9b5c7
+use_camera=true, QUALITY_BEAM_FRACTION=1.0, LM_MIN_MOTION_M=0, LM_MIN_ROT=0 (camera update every processed frame)
